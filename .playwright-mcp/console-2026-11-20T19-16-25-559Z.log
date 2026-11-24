@@ -23,3 +23,7 @@
 [   34651ms] [LOG] Detected Host: sjm.localhost:3000 http://sjm.localhost:3000/dashboardportal @ http://sjm.localhost:3000/_next/static/chunks/217dd_next_dist_9c560571._.js:2298
 [   36215ms] [LOG] Detected Host: sjm.localhost:3000 http://sjm.localhost:3000/dashboardportal @ http://sjm.localhost:3000/_next/static/chunks/217dd_next_dist_9c560571._.js:2298
 [   36217ms] [LOG] Detected Host: sjm.localhost:3000 http://sjm.localhost:3000/dashboardportal @ http://sjm.localhost:3000/_next/static/chunks/217dd_next_dist_9c560571._.js:2298
+[ 2733473ms] [LOG] [Fast Refresh] rebuilding @ http://sjm.localhost:3000/_next/static/chunks/217dd_next_dist_9c560571._.js:2298
+[ 2733642ms] [LOG] [Fast Refresh] done in 284ms @ http://sjm.localhost:3000/_next/static/chunks/217dd_next_dist_9c560571._.js:2298
+[ 2733748ms] [LOG] [Fast Refresh] rebuilding @ http://sjm.localhost:3000/_next/static/chunks/217dd_next_dist_9c560571._.js:2298
+[ 2733890ms] [LOG] [Fast Refresh] done in 247ms @ http://sjm.localhost:3000/_next/static/chunks/217dd_next_dist_9c560571._.js:2298
