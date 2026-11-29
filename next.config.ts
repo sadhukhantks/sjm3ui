@@ -32,6 +32,7 @@ const nextConfig: NextConfig = {
     '*.127.0.0.1.nip.io',
     '*.13.126.47.172.nip.io',
     '*.103.154.234.213.nip.io',
+    '*.189.72.144.77.nip.io',
     // Production-style tenant domains used in dev (sls, dev3, admin, ...).
     'vowerp.co.in',
     '*.vowerp.co.in',
