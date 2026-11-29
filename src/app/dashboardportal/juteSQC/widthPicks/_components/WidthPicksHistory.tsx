@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Box, IconButton, TextField, Tooltip } from "@mui/material";
-import { Trash2 as DeleteIcon } from "lucide-react";
+import { Pencil as EditIcon, Trash2 as DeleteIcon } from "lucide-react";
 import { DataGrid, type GridColDef, type GridPaginationModel } from "@mui/x-data-grid";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
@@ -13,6 +13,8 @@ type Props = {
 	// Bumped by the page after save/delete so the table refetches.
 	version: number;
 	onDelete: (id: number) => void;
+	/** Open a saved sheet in the entry form (page switches to its date). */
+	onEdit: (row: WidthPicksHistoryRow) => void;
 };
 
 function fmtDate(d: string | null): string {
@@ -23,7 +25,7 @@ function fmtNum(value: number | null | undefined, digits = 2): string {
 	return value != null ? Number(value).toFixed(digits) : "—";
 }
 
-export default function WidthPicksHistory({ coId, version, onDelete }: Props) {
+export default function WidthPicksHistory({ coId, version, onDelete, onEdit }: Props) {
 	const [rows, setRows] = React.useState<WidthPicksHistoryRow[]>([]);
 	const [total, setTotal] = React.useState(0);
 	const [loading, setLoading] = React.useState(false);
@@ -90,23 +92,28 @@ export default function WidthPicksHistory({ coId, version, onDelete }: Props) {
 				type: "number",
 				valueFormatter: (value) => fmtNum(value as number | null),
 			},
-			{
-				field: "std_picks",
-				headerName: "Std Picks",
-				width: 100,
-				type: "number",
-				valueFormatter: (value) => fmtNum(value as number | null),
-			},
-			{ field: "inspector_name", headerName: "Inspector", flex: 1, minWidth: 130 },
+			{ field: "cloth_type", headerName: "Type", width: 80 },
+			{ field: "inspector_name", headerName: "Checked by", flex: 1, minWidth: 130 },
 			{ field: "loom_count", headerName: "Looms", width: 80, type: "number" },
 			{
 				field: "actions",
 				headerName: "",
-				width: 60,
+				width: 110,
 				sortable: false,
 				filterable: false,
 				renderCell: (params) => (
-					<Tooltip title="Delete group">
+					<Box sx={{ display: "flex", gap: 0.5 }}>
+					<Tooltip title="Edit sheet">
+						<IconButton
+							size="small"
+							color="primary"
+							onClick={() => onEdit(params.row)}
+							sx={{ minWidth: 40, minHeight: 40 }}
+						>
+							<EditIcon size={16} />
+						</IconButton>
+					</Tooltip>
+					<Tooltip title="Delete sheet">
 						<IconButton
 							size="small"
 							color="error"
@@ -116,10 +123,11 @@ export default function WidthPicksHistory({ coId, version, onDelete }: Props) {
 							<DeleteIcon size={16} />
 						</IconButton>
 					</Tooltip>
+					</Box>
 				),
 			},
 		],
-		[onDelete]
+		[onDelete, onEdit]
 	);
 
 	return (

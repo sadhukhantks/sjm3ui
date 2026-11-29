@@ -10,12 +10,14 @@ import { useSqcGet } from "./hooks/useSqcGet";
 import type {
 	RollWtByDateResponse,
 	SliverWtByDateResponse,
+	SliverWtRow,
 	SpreaderSetup,
 } from "./types/spreaderSqcTypes";
 import RollWtForm from "./_components/RollWtForm";
 import RollWtGrid from "./_components/RollWtGrid";
 import SliverWtForm from "./_components/SliverWtForm";
 import SliverWtGrid from "./_components/SliverWtGrid";
+import DateInputDMY from "@/components/ui/DateInputDMY";
 
 const TABS = ["Roll Weight", "Sliver Weight"] as const;
 
@@ -85,6 +87,16 @@ export default function SpreaderSqcPage() {
 	// ── Tab 2 — R-08-03 Sliver Weight ──
 	const [sliverDate, setSliverDate] = React.useState<string>(todayISO());
 	const [sliverHistKey, setSliverHistKey] = React.useState(0);
+	// Day-grid sample loaded into the sliver form for editing.
+	const [sliverEditRow, setSliverEditRow] = React.useState<SliverWtRow | null>(null);
+	const sliverFormRef = React.useRef<HTMLDivElement>(null);
+	const startSliverEdit = React.useCallback((row: SliverWtRow) => {
+		setSliverEditRow(row);
+		sliverFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}, []);
+	React.useEffect(() => {
+		setSliverEditRow(null);
+	}, [sliverDate, branchId]);
 	const sliverSetupUrl = ready
 		? `${apiRoutesPortalMasters.SPREADER_SLIVER_WT_SETUP}?co_id=${coId}&branch_id=${branchId}`
 		: null;
@@ -181,12 +193,10 @@ export default function SpreaderSqcPage() {
 						<Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
 							<Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
 								<Typography variant="subtitle2">Entry date</Typography>
-								<TextField
-									type="date"
+								<DateInputDMY
 									size="small"
 									value={rollDate}
-									onChange={(e) => setRollDate(e.target.value)}
-									InputLabelProps={{ shrink: true }}
+									onChange={setRollDate}
 								/>
 							</Box>
 							{rollSetupError ? <Alert severity="error">{rollSetupError}</Alert> : null}
@@ -218,12 +228,10 @@ export default function SpreaderSqcPage() {
 						<Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
 							<Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
 								<Typography variant="subtitle2">Entry date</Typography>
-								<TextField
-									type="date"
+								<DateInputDMY
 									size="small"
 									value={sliverDate}
-									onChange={(e) => setSliverDate(e.target.value)}
-									InputLabelProps={{ shrink: true }}
+									onChange={setSliverDate}
 								/>
 							</Box>
 							{sliverSetupError ? <Alert severity="error">{sliverSetupError}</Alert> : null}
@@ -232,13 +240,17 @@ export default function SpreaderSqcPage() {
 									<CircularProgress />
 								</Box>
 							) : (
-								<SliverWtForm
-									coId={coId}
-									branchId={branchId}
-									entryDate={sliverDate}
-									setup={sliverSetup}
-									onSaved={onSliverChanged}
-								/>
+								<Box ref={sliverFormRef} sx={{ scrollMarginTop: 80 }}>
+									<SliverWtForm
+										coId={coId}
+										branchId={branchId}
+										entryDate={sliverDate}
+										setup={sliverSetup}
+										onSaved={onSliverChanged}
+										editRow={sliverEditRow}
+										onCancelEdit={() => setSliverEditRow(null)}
+									/>
+								</Box>
 							)}
 							<SliverWtGrid
 								coId={coId}
@@ -246,6 +258,8 @@ export default function SpreaderSqcPage() {
 								loading={sliverByDateLoading}
 								refreshKey={sliverHistKey}
 								onChanged={onSliverChanged}
+								onEdit={startSliverEdit}
+								editingId={sliverEditRow?.spreader_sliver_wt_id ?? null}
 							/>
 						</Box>
 					) : null}

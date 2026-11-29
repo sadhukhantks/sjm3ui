@@ -25,6 +25,7 @@ import { GridColDef, GridPaginationModel } from "@mui/x-data-grid";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
 import IndexWrapper from "@/components/ui/IndexWrapper";
+import DateInputDMY from "@/components/ui/DateInputDMY";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 
@@ -533,14 +534,12 @@ export default function MorrahWeightQCPage() {
           {/* Metadata row */}
           <Grid container spacing={2} sx={{ mb: 2 }}>
             <Grid size={{ xs: 12, sm: 4 }}>
-              <TextField
+              <DateInputDMY
                 label="Date"
-                type="date"
                 value={formData.entry_date}
-                onChange={(e) => handleFormChange("entry_date", e.target.value)}
+                onChange={(v) => handleFormChange("entry_date", v)}
                 fullWidth
                 size="small"
-                slotProps={{ inputLabel: { shrink: true } }}
               />
             </Grid>
             <Grid size={{ xs: 12, sm: 4 }}>

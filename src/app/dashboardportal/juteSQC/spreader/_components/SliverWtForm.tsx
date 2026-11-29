@@ -1,15 +1,21 @@
 "use client";
 
 import * as React from "react";
-import { Alert, Autocomplete, Box, Button, MenuItem, Paper, Snackbar, TextField, Typography } from "@mui/material";
+import { Alert, Autocomplete, Box, Button, MenuItem, Snackbar, TextField } from "@mui/material";
 import { Plus as AddIcon } from "lucide-react";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
+import RegisterReadingsTable from "../../_shared/RegisterReadingsTable";
+import {
+	UNIT_GM5_LBS100,
+	computeRegister,
+	emptyRegisterReadings,
+} from "../../_shared/sliverRegister";
 import {
 	SLIVER_DEFAULT_SAMPLE_LENGTH_YDS,
 	SLIVER_DEFAULT_WEIGHT_BASIS,
-	SLIVER_WT_MAX_READINGS,
 	type SliverWtCreatePayload,
+	type SliverWtRow,
 	type SpreaderSetup,
 } from "../types/spreaderSqcTypes";
 
@@ -19,69 +25,116 @@ type Props = {
 	entryDate: string;
 	setup: SpreaderSetup;
 	onSaved: () => void;
+	/** Saved sample picked in the day grid — prefills the form and Save updates it. */
+	editRow?: SliverWtRow | null;
+	/** Leave edit mode (after an update or on Cancel). */
+	onCancelEdit?: () => void;
 };
 
-const EMPTY_READINGS = () => Array<string>(SLIVER_WT_MAX_READINGS).fill("");
+const UNIT = UNIT_GM5_LBS100;
+
+/** Stored lbs/100 yds back to the register grams for the edit boxes. */
+const toGramText = (wt: number) => String(Math.round((wt / UNIT.factor) * 10) / 10);
 
 /**
- * R-08-03 entry form: 1-12 paired sliver-weight (lb/100yds) + MR% readings.
- * Blank reading slots are skipped; a filled weight requires its MR% partner.
- * Server moisture-corrects and persists stats (std MR% from the quality master).
+ * R-08-03 entry form in the register layout (same as Breaker Card): Machine, Spell, Quality
+ * (free text), then 4 cuts in gm / 5 yds → lbs / 100 yds with MR% each, regained to STD MR 20%.
+ * Weights are sent in lbs / 100 yds; the server recomputes and persists the stats.
  */
-export default function SliverWtForm({ coId, branchId, entryDate, setup, onSaved }: Props) {
-	const [spellId, setSpellId] = React.useState<number | "">("");
-	const [category, setCategory] = React.useState("");
+export default function SliverWtForm({ coId, branchId, entryDate, setup, onSaved, editRow, onCancelEdit }: Props) {
 	const [machineId, setMachineId] = React.useState<number | "">("");
-	const [itemId, setItemId] = React.useState<number | "">("");
-	const [sampleLength, setSampleLength] = React.useState(String(SLIVER_DEFAULT_SAMPLE_LENGTH_YDS));
-	const [weightBasis, setWeightBasis] = React.useState(SLIVER_DEFAULT_WEIGHT_BASIS);
-	const [weights, setWeights] = React.useState<string[]>(EMPTY_READINGS);
-	const [mrs, setMrs] = React.useState<string[]>(EMPTY_READINGS);
+	const [spellId, setSpellId] = React.useState<number | "">("");
+	const [quality, setQuality] = React.useState("");
+	const [grams, setGrams] = React.useState<string[]>(() => emptyRegisterReadings(UNIT.sampleSize));
+	const [mrs, setMrs] = React.useState<string[]>(() => emptyRegisterReadings(UNIT.sampleSize));
 	const [saving, setSaving] = React.useState(false);
 	const [error, setError] = React.useState<string | null>(null);
 	const [snack, setSnack] = React.useState<string | null>(null);
 
-	const setReading = (list: "wt" | "mr", index: number, value: string) => {
-		const setter = list === "wt" ? setWeights : setMrs;
-		setter((prev) => {
-			const next = [...prev];
-			next[index] = value;
-			return next;
-		});
+	// Edit mode: load the picked sample's machine / spell / quality / readings.
+	React.useEffect(() => {
+		if (!editRow) return;
+		setMachineId(editRow.mc_id ?? "");
+		setSpellId(editRow.spell_id ?? "");
+		setQuality(editRow.quality || editRow.jute_quality || "");
+		const w = editRow.observed_weights ?? [];
+		const m = editRow.mr_pcts ?? [];
+		setGrams(Array.from({ length: UNIT.sampleSize }, (_, i) => (w[i] != null ? toGramText(Number(w[i])) : "")));
+		setMrs(Array.from({ length: UNIT.sampleSize }, (_, i) => (m[i] != null ? String(m[i]) : "")));
+		setError(
+			w.length > UNIT.sampleSize
+				? `This old sample has ${w.length} readings; only the first ${UNIT.sampleSize} are kept on update.`
+				: null
+		);
+	}, [editRow]);
+
+	const clearReadings = () => {
+		setGrams(emptyRegisterReadings(UNIT.sampleSize));
+		setMrs(emptyRegisterReadings(UNIT.sampleSize));
 	};
 
-	// Filled pairs (weight slot non-blank). MR partner is validated on save.
-	const filledIdx = weights
-		.map((w, i) => (w !== "" ? i : -1))
-		.filter((i) => i >= 0);
-	const filledWeights = filledIdx.map((i) => Number(weights[i]));
-	const avgObs = filledWeights.length
-		? filledWeights.reduce((a, b) => a + b, 0) / filledWeights.length
-		: null;
+	const cancelEdit = () => {
+		clearReadings();
+		setError(null);
+		onCancelEdit?.();
+	};
 
-	const formInvalid =
-		filledIdx.length === 0 ||
-		filledIdx.some((i) => Number(weights[i]) <= 0 || mrs[i] === "" || Number(mrs[i]) < 0);
+	const setGram = (i: number, value: string) =>
+		setGrams((prev) => prev.map((w, idx) => (idx === i ? value : w)));
+	const setMr = (i: number, value: string) =>
+		setMrs((prev) => prev.map((m, idx) => (idx === i ? value : m)));
+
+	const { lines, summary } = React.useMemo(() => computeRegister(grams, mrs, UNIT), [grams, mrs]);
+
+	const formInvalid = !machineId || !spellId || quality.trim() === "" || summary == null;
 
 	const handleSave = async () => {
 		if (formInvalid) {
-			setError("Enter at least 1 reading; each filled weight must be > 0 with its MR% (>= 0).");
+			setError("Select machine and spell, enter the quality, and all 4 weights (gm) + 4 MR% readings.");
 			return;
 		}
 		setSaving(true);
 		setError(null);
+		if (editRow) {
+			// Update the picked sample in place (server recomputes the stats).
+			const { error: err } = await fetchWithCookie<{ data: { message: string } }>(
+				apiRoutesPortalMasters.SQC_REPORT_SLIVER_UPDATE,
+				"PUT",
+				{
+					test: "spreader",
+					id: editRow.spreader_sliver_wt_id,
+					co_id: Number(coId),
+					mc_id: Number(machineId),
+					spell_id: Number(spellId),
+					quality: quality.trim(),
+					weights: lines.map((l) => l.wt as number),
+					mr_pcts: lines.map((l) => l.mr as number),
+				}
+			);
+			setSaving(false);
+			if (err) {
+				setError(err);
+				return;
+			}
+			setSnack(`Sample #${editRow.spreader_sliver_wt_id} updated`);
+			clearReadings();
+			onCancelEdit?.();
+			onSaved();
+			return;
+		}
 		const body: SliverWtCreatePayload = {
 			co_id: Number(coId),
 			branch_id: branchId,
 			entry_date: entryDate,
-			spell_id: spellId === "" ? null : Number(spellId),
-			category: category.trim() === "" ? null : category.trim(),
-			mc_id: machineId === "" ? null : Number(machineId),
-			item_id: itemId === "" ? null : Number(itemId),
-			sample_length_yds: sampleLength === "" ? null : Number(sampleLength),
-			weight_basis: weightBasis.trim() === "" ? null : weightBasis.trim(),
-			observed_weights: filledIdx.map((i) => Number(weights[i])),
-			mr_pcts: filledIdx.map((i) => Number(mrs[i])),
+			spell_id: Number(spellId),
+			category: null,
+			mc_id: Number(machineId),
+			item_id: null,
+			quality: quality.trim(),
+			sample_length_yds: SLIVER_DEFAULT_SAMPLE_LENGTH_YDS,
+			weight_basis: SLIVER_DEFAULT_WEIGHT_BASIS,
+			observed_weights: lines.map((l) => l.wt as number),
+			mr_pcts: lines.map((l) => l.mr as number),
 		};
 		const { error: err } = await fetchWithCookie<{
 			data: { message: string; spreader_sliver_wt_id: number };
@@ -92,129 +145,69 @@ export default function SliverWtForm({ coId, branchId, entryDate, setup, onSaved
 			return;
 		}
 		setSnack("Sliver weight sample saved");
-		// Keep header pickers so the inspector can punch many samples quickly.
-		setWeights(EMPTY_READINGS());
-		setMrs(EMPTY_READINGS());
+		// Keep machine/spell/quality so the inspector can punch many samples quickly.
+		clearReadings();
 		onSaved();
 	};
 
 	return (
 		<Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+			{editRow ? (
+				<Alert
+					severity="info"
+					action={
+						<Button color="inherit" size="small" onClick={cancelEdit}>
+							Cancel edit
+						</Button>
+					}
+				>
+					Editing sample #{editRow.spreader_sliver_wt_id} — change the boxes below and click Update Sample.
+				</Alert>
+			) : null}
 			<Box
 				sx={{
 					display: "grid",
 					gap: 2,
-					gridTemplateColumns: {
-						xs: "1fr",
-						sm: "repeat(2, minmax(0, 1fr))",
-						md: "repeat(3, minmax(0, 1fr))",
-					},
+					gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" },
+					maxWidth: 1080,
 				}}
 			>
+				<Autocomplete
+					options={setup.machines}
+					getOptionLabel={(m) =>
+						m.mech_code && m.mech_code !== m.machine_name ? `${m.machine_name} (${m.mech_code})` : m.machine_name
+					}
+					value={setup.machines.find((m) => m.machine_id === machineId) ?? null}
+					onChange={(_, val) => setMachineId(val ? val.machine_id : "")}
+					size="small"
+					noOptionsText="No spreader machines found for this branch"
+					renderInput={(params) => <TextField {...params} label="Spreader Machine" />}
+					isOptionEqualToValue={(opt, val) => opt.machine_id === val.machine_id}
+				/>
 				<TextField
 					select
-					label="Spell (optional)"
+					label="Spell"
+					size="small"
 					value={spellId}
 					onChange={(e) => setSpellId(e.target.value === "" ? "" : Number(e.target.value))}
-					size="small"
-					fullWidth
 				>
-					<MenuItem value="">
-						<em>None</em>
-					</MenuItem>
 					{setup.spells.map((s) => (
 						<MenuItem key={s.spell_id} value={s.spell_id}>
-							{s.spell_name ? `${s.spell_name} (${s.spell_code})` : s.spell_code}
+							{s.spell_code}
 						</MenuItem>
 					))}
 				</TextField>
 				<TextField
-					label="Category"
-					value={category}
-					onChange={(e) => setCategory(e.target.value)}
+					label="Quality"
+					placeholder="e.g. R1 Jute"
+					value={quality}
+					onChange={(e) => setQuality(e.target.value)}
 					size="small"
-					fullWidth
-				/>
-				<Autocomplete
-					options={setup.machines}
-					getOptionLabel={(m) => (m.mech_code ? `${m.machine_name} (${m.mech_code})` : m.machine_name)}
-					value={setup.machines.find((m) => m.machine_id === machineId) ?? null}
-					onChange={(_, newVal) => setMachineId(newVal ? newVal.machine_id : "")}
-					size="small"
-					renderInput={(params) => <TextField {...params} label="Spreader Machine" />}
-					isOptionEqualToValue={(opt, val) => opt.machine_id === val.machine_id}
-				/>
-				<Autocomplete
-					options={setup.qualities}
-					getOptionLabel={(q) => q.item_name ?? q.item_code ?? `Item #${q.item_id}`}
-					value={setup.qualities.find((q) => q.item_id === itemId) ?? null}
-					onChange={(_, newVal) => setItemId(newVal ? newVal.item_id : "")}
-					size="small"
-					renderInput={(params) => <TextField {...params} label="Jute Quality" />}
-					isOptionEqualToValue={(opt, val) => opt.item_id === val.item_id}
-				/>
-				<TextField
-					type="number"
-					label="Sample Length (yds)"
-					value={sampleLength}
-					onChange={(e) => setSampleLength(e.target.value)}
-					size="small"
-					fullWidth
-					inputProps={{ step: "any", min: 0 }}
-				/>
-				<TextField
-					label="Weight Basis"
-					value={weightBasis}
-					onChange={(e) => setWeightBasis(e.target.value)}
-					size="small"
-					fullWidth
+					inputProps={{ maxLength: 100 }}
 				/>
 			</Box>
 
-			<Typography variant="subtitle2">
-				Readings — up to {SLIVER_WT_MAX_READINGS} sliver weights ({weightBasis || SLIVER_DEFAULT_WEIGHT_BASIS})
-				with MR% each; blanks are skipped
-			</Typography>
-			<Box
-				sx={{
-					display: "grid",
-					gap: 1.5,
-					gridTemplateColumns: {
-						xs: "repeat(2, minmax(0, 1fr))",
-						sm: "repeat(4, minmax(0, 1fr))",
-						md: "repeat(6, minmax(0, 1fr))",
-					},
-				}}
-			>
-				{weights.map((w, i) => (
-					<Paper key={i} variant="outlined" sx={{ p: 1, display: "flex", flexDirection: "column", gap: 1 }}>
-						<Typography variant="caption" color="text.secondary">
-							S{i + 1}
-						</Typography>
-						<TextField
-							type="number"
-							label="Wt"
-							value={w}
-							onChange={(e) => setReading("wt", i, e.target.value)}
-							size="small"
-							inputProps={{ step: "any", min: 0 }}
-						/>
-						<TextField
-							type="number"
-							label="MR %"
-							value={mrs[i]}
-							onChange={(e) => setReading("mr", i, e.target.value)}
-							size="small"
-							inputProps={{ step: "any", min: 0 }}
-						/>
-					</Paper>
-				))}
-			</Box>
-
-			<Typography variant="body2" color="text.secondary">
-				{filledIdx.length} reading{filledIdx.length === 1 ? "" : "s"} · Avg observed:{" "}
-				{avgObs != null ? avgObs.toFixed(2) : "—"} (corrected stats computed on save)
-			</Typography>
+			<RegisterReadingsTable unit={UNIT} grams={grams} mrs={mrs} onGramChange={setGram} onMrChange={setMr} />
 
 			{error ? (
 				<Alert severity="error" onClose={() => setError(null)}>
@@ -222,16 +215,7 @@ export default function SliverWtForm({ coId, branchId, entryDate, setup, onSaved
 				</Alert>
 			) : null}
 
-			<Box
-				sx={{
-					position: { xs: "sticky", md: "static" },
-					bottom: 0,
-					bgcolor: "background.paper",
-					py: 1,
-					display: "flex",
-					justifyContent: { xs: "stretch", md: "flex-end" },
-				}}
-			>
+			<Box sx={{ display: "flex", justifyContent: { xs: "stretch", md: "flex-end" } }}>
 				<Button
 					variant="contained"
 					startIcon={<AddIcon size={18} />}
@@ -239,7 +223,7 @@ export default function SliverWtForm({ coId, branchId, entryDate, setup, onSaved
 					disabled={formInvalid || saving}
 					sx={{ minHeight: 44, width: { xs: "100%", md: "auto" } }}
 				>
-					{saving ? "Saving…" : "Save Sample"}
+					{saving ? "Saving…" : editRow ? "Update Sample" : "Save Sample"}
 				</Button>
 			</Box>
 

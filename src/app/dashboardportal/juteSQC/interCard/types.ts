@@ -18,18 +18,10 @@ export type MachineOption = {
 	branch_id?: number | null;
 };
 
-export type BatchOption = {
-	batch_plan_id: number;
-	plan_name?: string | null;
-	branch_id?: number | null;
-	line_qty?: number;
-};
-
 export type CardSliverSetup = {
 	sections: string[];
 	spells: SpellOption[];
 	machines: MachineOption[];
-	batches: BatchOption[];
 };
 
 /** One saved reading-set as returned by by_date / by_id (readings JSON parsed server-side). */
@@ -47,6 +39,8 @@ export type CardSliverRow = {
 	item_id?: number | null;
 	jute_quality?: string | null;
 	item_code?: string | null;
+	/** Free-text quality as written on the register. */
+	quality?: string | null;
 	batch_plan_id?: number | null;
 	batch_plan_name?: string | null;
 	weights?: number[] | null;

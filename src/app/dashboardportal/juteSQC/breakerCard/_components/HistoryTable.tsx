@@ -24,7 +24,7 @@ import { Eye as ViewIcon, Trash2 as DeleteIcon, X as CloseIcon } from "lucide-re
 import { DataGrid, type GridColDef, type GridPaginationModel } from "@mui/x-data-grid";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
-import { fmt, fmtCv, type BreakerCardRow, type BreakerCardTableRow } from "../types";
+import { fmt, fmtCv, machineLabel, rowQuality, type BreakerCardRow, type BreakerCardTableRow } from "../types";
 
 type Props = {
 	coId: string;
@@ -171,26 +171,28 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 				width: 90,
 				valueGetter: (_value, row) =>
 					row.spell_code ?? (row.spell_id != null ? `#${row.spell_id}` : "—"),
+			},			{
+				field: "quality",
+				headerName: "Quality",
+				width: 150,
+				valueGetter: (_value, row) => rowQuality(row),
 			},
+
 			{
 				field: "machine_name",
 				headerName: "Machine",
 				width: 160,
 				valueGetter: (_value, row) =>
-					row.machine_name ?? (row.mc_id != null ? `MC #${row.mc_id}` : "—"),
-			},
-			{
-				field: "batch_plan_name",
-				headerName: "Batch",
-				width: 150,
-				valueGetter: (_value, row) =>
-					row.batch_plan_name ??
-					(row.batch_plan_id != null ? `Batch #${row.batch_plan_id}` : "—"),
+					row.machine_name || row.mech_code
+						? machineLabel(row)
+						: row.mc_id != null
+							? `MC #${row.mc_id}`
+							: "—",
 			},
 			{ field: "card_side", headerName: "Side", width: 90 },
 			{
 				field: "calc_wt",
-				headerName: "Avg Wt",
+				headerName: "Avg Wt (lbs)",
 				width: 100,
 				valueGetter: (_value, row) => fmt(row.calc_wt, 3),
 			},
@@ -202,7 +204,7 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 			},
 			{
 				field: "calc_corr_wt",
-				headerName: "Corr Wt",
+				headerName: "Regain (lbs)",
 				width: 100,
 				valueGetter: (_value, row) => fmt(row.calc_corr_wt, 3),
 			},
@@ -219,7 +221,7 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 	return (
 		<Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
 			<TextField
-				label="Search machine / batch / quality"
+				label="Search machine / quality"
 				size="small"
 				value={search}
 				onChange={(e) => {
@@ -273,14 +275,8 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 									[
 										["Date", fmtDate(viewRow.entry_date)],
 										["Spell", viewRow.spell_code ?? "—"],
-										["Machine", viewRow.machine_name ?? "—"],
-										[
-											"Batch",
-											viewRow.batch_plan_name ??
-												(viewRow.batch_plan_id != null
-													? `Batch #${viewRow.batch_plan_id}`
-													: "—"),
-										],
+										["Quality", rowQuality(viewRow)],
+										["Machine", machineLabel(viewRow)],
 										["Card Side", viewRow.card_side ?? "—"],
 										["STD MR %", fmt(viewRow.std_mr_pct, 2)],
 									] as const
@@ -298,7 +294,7 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 									<TableHead>
 										<TableRow>
 											<TableCell>#</TableCell>
-											<TableCell align="right">WEIGHT (LB/5 yds)</TableCell>
+											<TableCell align="right">WT (lbs/100 yds)</TableCell>
 											<TableCell align="right">MR %</TableCell>
 										</TableRow>
 									</TableHead>
@@ -324,9 +320,9 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 							>
 								{(
 									[
-										["Avg Wt", fmt(viewRow.calc_wt, 3)],
+										["Avg Wt (lbs)", fmt(viewRow.calc_wt, 2)],
 										["Avg MR %", fmt(viewRow.calc_mr_pct, 2)],
-										["Corr Wt", fmt(viewRow.calc_corr_wt, 3)],
+										["Regain (lbs)", fmt(viewRow.calc_corr_wt, 2)],
 										["Std Dev", fmt(viewRow.calc_sdev, 4)],
 										["CV %", fmtCv(viewRow.calc_cv_pct)],
 									] as const

@@ -17,17 +17,9 @@ export type MachineOption = {
 	branch_id?: number | null;
 };
 
-export type BatchOption = {
-	batch_plan_id: number;
-	plan_name?: string | null;
-	branch_id?: number | null;
-	line_qty?: number;
-};
-
 export type BreakerCardSetup = {
 	spells: SpellOption[];
 	machines: MachineOption[];
-	batches: BatchOption[];
 };
 
 /** One saved reading-set as returned by by_date / by_id (readings JSON parsed server-side). */
@@ -44,6 +36,8 @@ export type BreakerCardRow = {
 	item_id?: number | null;
 	jute_quality?: string | null;
 	item_code?: string | null;
+	/** Free-text quality as written on the register ("22 lbs", "Mesta"). */
+	quality?: string | null;
 	batch_plan_id?: number | null;
 	batch_plan_name?: string | null;
 	card_side?: string | null;
@@ -60,7 +54,7 @@ export type BreakerCardRow = {
 	cv_within_band?: number | null;
 };
 
-/** Per-batch grand-average block recomputed at read (pooled corrected cuts). */
+/** Grand-average block (one "All machines" group; legacy batch rows keep their own) recomputed at read (pooled corrected cuts). */
 export type GrandAverage = {
 	batch_plan_id: number;
 	batch_plan_name?: string | null;
@@ -85,6 +79,12 @@ export type BreakerCardTableRow = Omit<BreakerCardRow, "weights" | "mr_pcts"> & 
 
 // ─── Shared display helpers ─────────────────────────────────────────────────
 
+/** Machine picker / grid label — machine number first (what the register calls "B/Card No."). */
+export function machineLabel(m: { machine_name?: string | null; mech_code?: string | null }): string {
+	const name = m.machine_name ?? "";
+	return m.mech_code && m.mech_code !== name ? `${name} (${m.mech_code})` : name || "—";
+}
+
 /** Fixed-decimal display for possibly-null / string-serialized numerics. */
 export function fmt(v: number | string | null | undefined, digits = 2): string {
 	if (v == null || v === "") return "—";
@@ -97,4 +97,9 @@ export function fmtCv(v: number | string | null | undefined): string {
 	if (v == null || v === "") return "—";
 	const n = Number(v);
 	return Number.isFinite(n) ? `${(n * 100).toFixed(2)}%` : "—";
+}
+
+/** Quality as typed on the form; falls back to the item name on older rows. */
+export function rowQuality(r: { quality?: string | null; jute_quality?: string | null; item_code?: string | null }): string {
+	return r.quality || r.jute_quality || r.item_code || "—";
 }

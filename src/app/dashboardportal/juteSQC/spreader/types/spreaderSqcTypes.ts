@@ -51,6 +51,7 @@ export type RollWtRow = {
 	item_id: number | null;
 	jute_quality: string | null;
 	item_code: string | null;
+	quality?: string | null;
 	feeder_name: string | null;
 	roll_weights?: number[] | null;
 	mr_pcts?: number[] | null;
@@ -85,6 +86,7 @@ export type SliverWtRow = {
 	item_id: number | null;
 	jute_quality: string | null;
 	item_code: string | null;
+	quality?: string | null;
 	sample_length_yds: number | null;
 	weight_basis: string | null;
 	observed_weights?: number[] | null;
@@ -133,6 +135,8 @@ export type SliverWtCreatePayload = {
 	category: string | null;
 	mc_id: number | null;
 	item_id: number | null;
+	/** Free-text quality as written on the register ("R1 Jute"). */
+	quality: string | null;
 	sample_length_yds: number | null;
 	weight_basis: string | null;
 	observed_weights: number[];

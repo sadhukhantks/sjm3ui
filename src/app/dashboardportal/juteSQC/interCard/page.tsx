@@ -17,7 +17,9 @@ import { apiRoutesPortalMasters } from "@/utils/api";
 import EntryForm from "./_components/EntryForm";
 import DayGrid from "./_components/DayGrid";
 import HistoryTable from "./_components/HistoryTable";
-import type { ByDateResponse, CardSliverSetup } from "./types";
+import type { ByDateResponse, CardSliverRow, CardSliverSetup } from "./types";
+import { isoToDmy } from "@/components/ui/DateInputDMY";
+import DateInputDMY from "@/components/ui/DateInputDMY";
 
 const EMPTY_DAY: ByDateResponse = { rows: [], section_averages: [], grand_averages: [] };
 
@@ -54,8 +56,19 @@ export default function InterCardSqcPage() {
 	const selectedBranchName = branchOptions.find((b) => Number(b.branch_id) === branchId)?.branch_name;
 
 	const [entryDate, setEntryDate] = React.useState<string>(todayISO());
+	// Day-grid row loaded into the entry form for editing.
+	const [editRow, setEditRow] = React.useState<CardSliverRow | null>(null);
+	const formTopRef = React.useRef<HTMLDivElement>(null);
+	const startEdit = React.useCallback((row: CardSliverRow) => {
+		setEditRow(row);
+		formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}, []);
+	// Changing date / branch leaves edit mode.
+	React.useEffect(() => {
+		setEditRow(null);
+	}, [entryDate, branchId]);
 
-	// Setup (sections / spells / shared carding machines / batch plans)
+	// Setup (sections / spells / shared carding machines)
 	const [setup, setSetup] = React.useState<CardSliverSetup | null>(null);
 	const [setupLoading, setSetupLoading] = React.useState(false);
 	const [setupError, setSetupError] = React.useState<string | null>(null);
@@ -80,7 +93,6 @@ export default function InterCardSqcPage() {
 					sections: data.data?.sections ?? [],
 					spells: data.data?.spells ?? [],
 					machines: data.data?.machines ?? [],
-					batches: data.data?.batches ?? [],
 				});
 			}
 			setSetupLoading(false);
@@ -90,7 +102,7 @@ export default function InterCardSqcPage() {
 		};
 	}, [coId, branchId]);
 
-	// Day view (rows + section averages + per-batch grand averages), refetched on save/delete.
+	// Day view (rows + section averages + grand averages), refetched on save/delete.
 	const [dayData, setDayData] = React.useState<ByDateResponse>(EMPTY_DAY);
 	const [dayLoading, setDayLoading] = React.useState(false);
 	const [version, setVersion] = React.useState(0);
@@ -147,8 +159,8 @@ export default function InterCardSqcPage() {
 				Inter Card SQC
 			</Typography>
 			<Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-				R-08-07A — per (section, machine, spell, batch) reading-set: 4 sliver-cut weights + 4 MR%,
-				moisture-corrected server-side with section and per-batch averages.
+				R-08-07A — per (section, machine, spell, quality) reading-set: 4 sliver weights (gm / 5 yds) + 4 MR%,
+				converted to lbs / 100 yds and regained to STD MR 20%.
 			</Typography>
 
 			{sidebarBranchIds.length > 1 ? (
@@ -178,12 +190,10 @@ export default function InterCardSqcPage() {
 				<Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
 					<Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
 						<Typography variant="subtitle2">Entry date</Typography>
-						<TextField
-							type="date"
+						<DateInputDMY
 							size="small"
 							value={entryDate}
-							onChange={(e) => setEntryDate(e.target.value)}
-							InputLabelProps={{ shrink: true }}
+							onChange={setEntryDate}
 						/>
 					</Box>
 
@@ -193,18 +203,22 @@ export default function InterCardSqcPage() {
 							<CircularProgress />
 						</Box>
 					) : (
-						<EntryForm
-							coId={coId}
-							branchId={branchId}
-							entryDate={entryDate}
-							setup={setup}
-							onSaved={refresh}
-						/>
+						<Box ref={formTopRef} sx={{ scrollMarginTop: 80 }}>
+							<EntryForm
+								coId={coId}
+								branchId={branchId}
+								entryDate={entryDate}
+								setup={setup}
+								onSaved={refresh}
+								editRow={editRow}
+								onCancelEdit={() => setEditRow(null)}
+							/>
+						</Box>
 					)}
 
 					<Box>
 						<Typography variant="subtitle2" sx={{ mb: 1 }}>
-							Readings for {entryDate}
+							Readings for {isoToDmy(entryDate)} — click a row to edit it
 						</Typography>
 						<DayGrid
 							rows={dayData.rows}
@@ -212,6 +226,8 @@ export default function InterCardSqcPage() {
 							grandAverages={dayData.grand_averages}
 							loading={dayLoading}
 							onDeleted={refresh}
+							onEdit={startEdit}
+							editingId={editRow?.card_sliver_wt_id ?? null}
 						/>
 					</Box>
 

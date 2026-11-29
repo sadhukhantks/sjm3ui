@@ -62,6 +62,8 @@ export function useSqcReportData<T>(
   coId: string | number | null | undefined,
   branchId: number | null,
   entryDate: string,
+  /** Bump to refetch (e.g. after an edit). */
+  version = 0,
 ) {
   const [data, setData] = React.useState<T | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -87,7 +89,7 @@ export function useSqcReportData<T>(
     return () => {
       cancelled = true;
     };
-  }, [url, coId, branchId, entryDate]);
+  }, [url, coId, branchId, entryDate, version]);
 
   return { data, loading, error };
 }

@@ -15,20 +15,24 @@ import {
 	Tooltip,
 	Typography,
 } from "@mui/material";
-import { Trash2 as DeleteIcon } from "lucide-react";
+import { Pencil as EditIcon, Trash2 as DeleteIcon } from "lucide-react";
 import { DataGrid, type GridColDef } from "@mui/x-data-grid";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
-import { fmt, fmtCv, type BreakerCardRow, type GrandAverage } from "../types";
+import { fmt, fmtCv, machineLabel, rowQuality, type BreakerCardRow, type GrandAverage } from "../types";
 
 type Props = {
 	rows: BreakerCardRow[];
 	grandAverages: GrandAverage[];
 	loading: boolean;
 	onDeleted: () => void;
+	/** Row clicked (or pencil) — load it into the entry form for editing. */
+	onEdit: (row: BreakerCardRow) => void;
+	/** Row currently being edited (highlighted). */
+	editingId?: number | null;
 };
 
-export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Props) {
+export default function DayGrid({ rows, grandAverages, loading, onDeleted, onEdit, editingId }: Props) {
 	const [snack, setSnack] = React.useState<string | null>(null);
 
 	const handleDelete = React.useCallback(
@@ -53,20 +57,37 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 			{
 				field: "actions",
 				headerName: "",
-				width: 60,
+				width: 96,
 				sortable: false,
 				filterable: false,
 				renderCell: (params) => (
-					<Tooltip title="Delete reading">
-						<IconButton
-							size="small"
-							color="error"
-							onClick={() => handleDelete(params.row.breaker_card_swt_id)}
-							sx={{ minWidth: 40, minHeight: 40 }}
-						>
-							<DeleteIcon size={16} />
-						</IconButton>
-					</Tooltip>
+					<Box sx={{ display: "flex" }}>
+						<Tooltip title="Edit reading">
+							<IconButton
+								size="small"
+								onClick={(e) => {
+									e.stopPropagation();
+									onEdit(params.row);
+								}}
+								sx={{ minWidth: 40, minHeight: 40 }}
+							>
+								<EditIcon size={16} />
+							</IconButton>
+						</Tooltip>
+						<Tooltip title="Delete reading">
+							<IconButton
+								size="small"
+								color="error"
+								onClick={(e) => {
+									e.stopPropagation();
+									handleDelete(params.row.breaker_card_swt_id);
+								}}
+								sx={{ minWidth: 40, minHeight: 40 }}
+							>
+								<DeleteIcon size={16} />
+							</IconButton>
+						</Tooltip>
+					</Box>
 				),
 			},
 			{
@@ -75,26 +96,28 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 				width: 90,
 				valueGetter: (_value, row) =>
 					row.spell_code ?? (row.spell_id != null ? `#${row.spell_id}` : "—"),
+			},			{
+				field: "quality",
+				headerName: "Quality",
+				width: 150,
+				valueGetter: (_value, row) => rowQuality(row),
 			},
+
 			{
 				field: "machine_name",
 				headerName: "Machine",
 				width: 160,
 				valueGetter: (_value, row) =>
-					row.machine_name ?? (row.mc_id != null ? `MC #${row.mc_id}` : "—"),
-			},
-			{
-				field: "batch_plan_name",
-				headerName: "Batch",
-				width: 150,
-				valueGetter: (_value, row) =>
-					row.batch_plan_name ??
-					(row.batch_plan_id != null ? `Batch #${row.batch_plan_id}` : "—"),
+					row.machine_name || row.mech_code
+						? machineLabel(row)
+						: row.mc_id != null
+							? `MC #${row.mc_id}`
+							: "—",
 			},
 			{ field: "card_side", headerName: "Side", width: 90 },
 			{
 				field: "weights",
-				headerName: "Weights (LB/5 yds)",
+				headerName: "Wt (lbs/100 yds)",
 				width: 200,
 				sortable: false,
 				valueGetter: (_value, row) => (row.weights ?? []).map((w) => fmt(w, 2)).join(" | "),
@@ -108,7 +131,7 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 			},
 			{
 				field: "calc_wt",
-				headerName: "Avg Wt",
+				headerName: "Avg Wt (lbs)",
 				width: 100,
 				valueGetter: (_value, row) => fmt(row.calc_wt, 3),
 			},
@@ -120,7 +143,7 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 			},
 			{
 				field: "calc_corr_wt",
-				headerName: "Corr Wt",
+				headerName: "Regain (lbs)",
 				width: 100,
 				valueGetter: (_value, row) => fmt(row.calc_corr_wt, 3),
 			},
@@ -137,7 +160,7 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 				valueGetter: (_value, row) => fmtCv(row.calc_cv_pct),
 			},
 		],
-		[handleDelete]
+		[handleDelete, onEdit]
 	);
 
 	return (
@@ -150,18 +173,24 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 					getRowId={(row) => row.breaker_card_swt_id}
 					columns={columns}
 					loading={loading}
+					onRowClick={(params) => onEdit(params.row)}
+					getRowClassName={(params) => (params.row.breaker_card_swt_id === editingId ? "row-editing" : "")}
 					disableRowSelectionOnClick
 					density="compact"
 					pageSizeOptions={[10, 25, 50]}
 					initialState={{ pagination: { paginationModel: { pageSize: 25, page: 0 } } }}
-					sx={{ minWidth: 1200 }}
+					sx={{
+						minWidth: 1200,
+						"& .MuiDataGrid-row": { cursor: "pointer" },
+						"& .row-editing": { bgcolor: "action.selected" },
+					}}
 				/>
 			</Box>
 
-			{/* Per-batch grand averages (pooled corrected cuts, recomputed server-side at read) */}
+			{/* Day grand averages (pooled corrected cuts, recomputed server-side at read) */}
 			<Paper variant="outlined" sx={{ p: 2 }}>
 				<Typography variant="subtitle2" sx={{ mb: 1, color: "text.secondary" }}>
-					Grand Average by Batch
+					Grand Average
 				</Typography>
 				{grandAverages.length === 0 ? (
 					<Typography variant="body2" color="text.secondary">
@@ -172,11 +201,11 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 						<Table size="small">
 							<TableHead>
 								<TableRow>
-									<TableCell>BATCH</TableCell>
+									<TableCell>GROUP</TableCell>
 									<TableCell align="right">ROWS</TableCell>
-									<TableCell align="right">OBS WT</TableCell>
+									<TableCell align="right">WT (LBS)</TableCell>
 									<TableCell align="right">MR %</TableCell>
-									<TableCell align="right">CORR WT</TableCell>
+									<TableCell align="right">REGAIN (LBS)</TableCell>
 									<TableCell align="right">CV %</TableCell>
 								</TableRow>
 							</TableHead>
@@ -184,7 +213,7 @@ export default function DayGrid({ rows, grandAverages, loading, onDeleted }: Pro
 								{grandAverages.map((g) => (
 									<TableRow key={g.batch_plan_id}>
 										<TableCell>
-											{g.batch_plan_name ?? `Batch #${g.batch_plan_id}`}
+											{g.batch_plan_name ?? "All machines"}
 										</TableCell>
 										<TableCell align="right">{g.row_count}</TableCell>
 										<TableCell align="right">{fmt(g.grand_obs, 3)}</TableCell>

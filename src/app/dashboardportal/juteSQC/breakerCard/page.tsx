@@ -17,7 +17,9 @@ import { apiRoutesPortalMasters } from "@/utils/api";
 import EntryForm from "./_components/EntryForm";
 import DayGrid from "./_components/DayGrid";
 import HistoryTable from "./_components/HistoryTable";
-import type { BreakerCardSetup, ByDateResponse } from "./types";
+import type { BreakerCardRow, BreakerCardSetup, ByDateResponse } from "./types";
+import { isoToDmy } from "@/components/ui/DateInputDMY";
+import DateInputDMY from "@/components/ui/DateInputDMY";
 
 const EMPTY_DAY: ByDateResponse = { rows: [], grand_averages: [] };
 
@@ -54,8 +56,19 @@ export default function BreakerCardSqcPage() {
 	const selectedBranchName = branchOptions.find((b) => Number(b.branch_id) === branchId)?.branch_name;
 
 	const [entryDate, setEntryDate] = React.useState<string>(todayISO());
+	// Day-grid row loaded into the entry form for editing.
+	const [editRow, setEditRow] = React.useState<BreakerCardRow | null>(null);
+	const formTopRef = React.useRef<HTMLDivElement>(null);
+	const startEdit = React.useCallback((row: BreakerCardRow) => {
+		setEditRow(row);
+		formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}, []);
+	// Changing date / branch leaves edit mode.
+	React.useEffect(() => {
+		setEditRow(null);
+	}, [entryDate, branchId]);
 
-	// Setup (spells / breaker-card machines / batch plans)
+	// Setup (spells / breaker-card machines)
 	const [setup, setSetup] = React.useState<BreakerCardSetup | null>(null);
 	const [setupLoading, setSetupLoading] = React.useState(false);
 	const [setupError, setSetupError] = React.useState<string | null>(null);
@@ -79,7 +92,6 @@ export default function BreakerCardSqcPage() {
 				setSetup({
 					spells: data.data?.spells ?? [],
 					machines: data.data?.machines ?? [],
-					batches: data.data?.batches ?? [],
 				});
 			}
 			setSetupLoading(false);
@@ -89,7 +101,7 @@ export default function BreakerCardSqcPage() {
 		};
 	}, [coId, branchId]);
 
-	// Day view (rows + per-batch grand averages), refetched on save/delete via version bump.
+	// Day view (rows + grand averages), refetched on save/delete via version bump.
 	const [dayData, setDayData] = React.useState<ByDateResponse>(EMPTY_DAY);
 	const [dayLoading, setDayLoading] = React.useState(false);
 	const [version, setVersion] = React.useState(0);
@@ -145,8 +157,8 @@ export default function BreakerCardSqcPage() {
 				Breaker Card SQC
 			</Typography>
 			<Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-				R-08-05/06/07 — per (machine, spell, batch) reading-set: 4 sliver-cut weights + 4 MR%,
-				moisture-corrected server-side with per-batch grand averages.
+				R-08-05/06/07 — per (B/card, spell, quality) reading-set: 4 sliver weights (gm / 5 yds) + 4 MR%,
+				converted to lbs / 100 yds and regained to STD MR 20%.
 			</Typography>
 
 			{sidebarBranchIds.length > 1 ? (
@@ -176,12 +188,10 @@ export default function BreakerCardSqcPage() {
 				<Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
 					<Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
 						<Typography variant="subtitle2">Entry date</Typography>
-						<TextField
-							type="date"
+						<DateInputDMY
 							size="small"
 							value={entryDate}
-							onChange={(e) => setEntryDate(e.target.value)}
-							InputLabelProps={{ shrink: true }}
+							onChange={setEntryDate}
 						/>
 					</Box>
 
@@ -191,24 +201,30 @@ export default function BreakerCardSqcPage() {
 							<CircularProgress />
 						</Box>
 					) : (
-						<EntryForm
-							coId={coId}
-							branchId={branchId}
-							entryDate={entryDate}
-							setup={setup}
-							onSaved={refresh}
-						/>
+						<Box ref={formTopRef} sx={{ scrollMarginTop: 80 }}>
+							<EntryForm
+								coId={coId}
+								branchId={branchId}
+								entryDate={entryDate}
+								setup={setup}
+								onSaved={refresh}
+								editRow={editRow}
+								onCancelEdit={() => setEditRow(null)}
+							/>
+						</Box>
 					)}
 
 					<Box>
 						<Typography variant="subtitle2" sx={{ mb: 1 }}>
-							Readings for {entryDate}
+							Readings for {isoToDmy(entryDate)} — click a row to edit it
 						</Typography>
 						<DayGrid
 							rows={dayData.rows}
 							grandAverages={dayData.grand_averages}
 							loading={dayLoading}
 							onDeleted={refresh}
+							onEdit={startEdit}
+							editingId={editRow?.breaker_card_swt_id ?? null}
 						/>
 					</Box>
 

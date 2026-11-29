@@ -36,19 +36,23 @@ import {
   Typography,
 } from "@mui/material";
 import { GridColDef, GridPaginationModel } from "@mui/x-data-grid";
-import { Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
 import useSelectedCompanyCoId from "@/hooks/use-selected-company-coid";
 import { useSidebarContext } from "@/components/dashboard/sidebarContext";
 import MuiDataGrid from "@/components/ui/muiDataGrid";
+import RegisterReadingsTable from "../../_shared/RegisterReadingsTable";
+import {
+  UNIT_GM30_LBS_SPY,
+  UNIT_GM5_LBS100,
+  computeRegister,
+  emptyRegisterReadings,
+  type RegisterUnit,
+} from "../../_shared/sliverRegister";
+import DateInputDMY from "@/components/ui/DateInputDMY";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
-
-const SAMPLE_SIZE = 4;
-// Drawing-stage std MR% — mirrors the backend's DRAW_STD_MR_PCT (preview only; the
-// backend recomputes and persists the authoritative stats).
-const DRAW_STD_MR_PCT = 16;
 
 // ─── Variant configs ────────────────────────────────────────────────────────
 
@@ -63,16 +67,24 @@ type VariantConfig = {
   hasDlv: boolean;
   /** drawhead carries an optional MORNING/AFTERNOON time band per row. */
   hasTimeBand: boolean;
+  /** Register unit: gm per cut length → working weight, and the cuts per reading-set. */
+  unit: RegisterUnit;
   routes: { setup: string; create: string; byDate: string; table: string; del: string };
+  /** Key for the shared update endpoint (sqc_report_sliver_update). */
+  test: "draw" | "fin_draw";
 };
 
 const VARIANTS: Record<SliverVariantKey, VariantConfig> = {
   finDraw: {
     title: "Finisher Drawing SQC",
-    subtitle: "Sliver weight uniformity — 4 cuts (LB per 5 yds) + MR% + DLV per reading",
+    subtitle:
+      "F/Drg register — 6 cuts in gm / 30 yds → actual lbs / spyndle, MR% per cut, regained to STD MR 20%",
     idField: "fin_draw_sliver_wt_id",
-    hasDlv: true,
+    test: "fin_draw",
+    // The register carries no DLV numbers; old rows still show theirs in By Date.
+    hasDlv: false,
     hasTimeBand: false,
+    unit: UNIT_GM30_LBS_SPY,
     routes: {
       setup: apiRoutesPortalMasters.FIN_DRAW_SLIVER_WT_SETUP,
       create: apiRoutesPortalMasters.FIN_DRAW_SLIVER_WT_CREATE,
@@ -83,10 +95,13 @@ const VARIANTS: Record<SliverVariantKey, VariantConfig> = {
   },
   drawhead: {
     title: "Drawhead SQC",
-    subtitle: "Sliver weight uniformity — 4 cuts (LB per 5 yds) + MR% per reading",
+    subtitle:
+      "F/Card & drawhead register — 4 cuts in gm / 5 yds → lbs / 100 yds, MR% per cut, regained to STD MR 20%",
     idField: "draw_sliver_wt_id",
+    test: "draw",
     hasDlv: false,
     hasTimeBand: true,
+    unit: UNIT_GM5_LBS100,
     routes: {
       setup: apiRoutesPortalMasters.DRAW_SLIVER_WT_SETUP,
       create: apiRoutesPortalMasters.DRAW_SLIVER_WT_CREATE,
@@ -116,13 +131,6 @@ type MachineOption = {
   branch_id: number | null;
 };
 
-type BatchOption = {
-  batch_plan_id: number;
-  plan_name: string | null;
-  branch_id: number | null;
-  line_qty: number;
-};
-
 /** One saved reading row (by-date / setup entries / history table). */
 type SliverRow = {
   entry_date: string | null;
@@ -135,6 +143,8 @@ type SliverRow = {
   mech_code: string | null;
   batch_plan_id: number | null;
   batch_plan_name: string | null;
+  /** Free-text quality as written on the register. */
+  quality?: string | null;
   weights?: number[] | null;
   mr_pcts?: number[] | null;
   dlv_nos?: (number | null)[] | null;
@@ -175,7 +185,6 @@ type SetupData = {
   time_bands?: string[];
   spells: SpellOption[];
   machines: MachineOption[];
-  batches: BatchOption[];
   entries: SliverRow[];
 };
 
@@ -190,7 +199,7 @@ type CreateRowPayload = {
   time_band?: string | null;
   mc_id: number | null;
   spell_id: number | null;
-  batch_plan_id: number | null;
+  quality: string;
   weights: number[];
   mr_pcts: number[];
   dlv_nos?: (number | null)[];
@@ -202,7 +211,8 @@ type DraftRow = {
   time_band: string;
   mc_id: number | null;
   spell_id: number | null;
-  batch_plan_id: number | null;
+  quality: string;
+  /** Typed grams per cut (converted with the variant's register unit on save). */
   weights: string[];
   mr_pcts: string[];
   dlv_nos: string[];
@@ -215,7 +225,7 @@ type HistoryRow = {
   time_band: string;
   machine: string;
   spell: string;
-  batch: string;
+  quality: string;
   calc_wt: string;
   calc_mr_pct: string;
   calc_corr_wt: string;
@@ -229,20 +239,20 @@ type SnackbarState = { open: boolean; message: string; severity: "success" | "er
 
 const todayISO = (): string => new Date().toISOString().split("T")[0];
 
-const makeBlankDraft = (): DraftRow => ({
+const makeBlankDraft = (n: number): DraftRow => ({
   section: "",
   time_band: "",
   mc_id: null,
   spell_id: null,
-  batch_plan_id: null,
-  weights: Array(SAMPLE_SIZE).fill(""),
-  mr_pcts: Array(SAMPLE_SIZE).fill(""),
-  dlv_nos: Array(SAMPLE_SIZE).fill(""),
+  quality: "",
+  weights: emptyRegisterReadings(n),
+  mr_pcts: emptyRegisterReadings(n),
+  dlv_nos: emptyRegisterReadings(n),
 });
 
 const isDraftEmpty = (d: DraftRow): boolean =>
   d.section === "" &&
-  d.batch_plan_id == null &&
+  d.quality.trim() === "" &&
   d.mc_id == null &&
   d.spell_id == null &&
   d.weights.every((w) => w.trim() === "") &&
@@ -266,40 +276,6 @@ const joinNums = (arr: (number | null)[] | null | undefined): string =>
   Array.isArray(arr) && arr.length > 0
     ? arr.map((v) => (v == null ? "-" : String(v))).join(" / ")
     : "-";
-
-/** Client-side live preview mirroring the backend avg-then-correct formulas (std MR 16). */
-function previewDraftStats(d: DraftRow): {
-  avgW: string;
-  avgM: string;
-  corrWt: string;
-  sdev: string;
-  cv: string;
-} | null {
-  const w = d.weights.map(Number);
-  const m = d.mr_pcts.map(Number);
-  if (d.weights.some((x) => x.trim() === "") || d.mr_pcts.some((x) => x.trim() === "")) {
-    return null;
-  }
-  if (w.some((x) => !Number.isFinite(x) || x <= 0) || m.some((x) => !Number.isFinite(x) || x < 0)) {
-    return null;
-  }
-  const avgW = w.reduce((a, b) => a + b, 0) / SAMPLE_SIZE;
-  const avgM = m.reduce((a, b) => a + b, 0) / SAMPLE_SIZE;
-  const corrWt = (avgW * (100 + DRAW_STD_MR_PCT)) / (100 + avgM);
-  const corrected = w.map((wi, i) => (wi * (100 + DRAW_STD_MR_PCT)) / (100 + m[i]));
-  const corrMean = corrected.reduce((a, b) => a + b, 0) / SAMPLE_SIZE;
-  const variance =
-    corrected.reduce((sum, c) => sum + (c - corrMean) ** 2, 0) / (SAMPLE_SIZE - 1);
-  const sdev = Math.sqrt(variance);
-  const cv = corrWt > 0 ? (sdev / corrWt) * 100 : 0;
-  return {
-    avgW: avgW.toFixed(3),
-    avgM: avgM.toFixed(2),
-    corrWt: corrWt.toFixed(3),
-    sdev: sdev.toFixed(4),
-    cv: cv.toFixed(2),
-  };
-}
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
@@ -444,7 +420,40 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
 
   // ─── Entry drafts ───────────────────────────────────────────────────────
 
-  const [drafts, setDrafts] = React.useState<DraftRow[]>([makeBlankDraft()]);
+  const [drafts, setDrafts] = React.useState<DraftRow[]>([makeBlankDraft(cfg.unit.sampleSize)]);
+  // Saved row loaded into the entry form for editing (picked on the By Date tab).
+  const [editRow, setEditRow] = React.useState<SliverRow | null>(null);
+  const editId = editRow ? Number(editRow[cfg.idField] ?? 0) : null;
+
+  const startEdit = (r: SliverRow) => {
+    const n = cfg.unit.sampleSize;
+    const toGram = (wt: number | null | undefined) =>
+      wt == null ? "" : String(Math.round((Number(wt) / cfg.unit.factor) * 10) / 10);
+    setDrafts([
+      {
+        section: r.section ?? "",
+        time_band: r.time_band ?? "",
+        mc_id: r.mc_id,
+        spell_id: r.spell_id,
+        quality: r.quality ?? "",
+        weights: Array.from({ length: n }, (_, k) => toGram(r.weights?.[k])),
+        mr_pcts: Array.from({ length: n }, (_, k) => (r.mr_pcts?.[k] != null ? String(r.mr_pcts[k]) : "")),
+        dlv_nos: Array.from({ length: n }, (_, k) => (r.dlv_nos?.[k] != null ? String(r.dlv_nos[k]) : "")),
+      },
+    ]);
+    setEditRow(r);
+    setTab(0);
+  };
+
+  const cancelEdit = () => {
+    setEditRow(null);
+    setDrafts([makeBlankDraft(cfg.unit.sampleSize)]);
+  };
+
+  // Changing date / branch leaves edit mode.
+  React.useEffect(() => {
+    setEditRow(null);
+  }, [entryDate, branchId]);
   const [saving, setSaving] = React.useState(false);
 
   const updateDraft = (i: number, patch: Partial<DraftRow>) => {
@@ -468,7 +477,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
   };
 
   const removeDraft = (i: number) => {
-    setDrafts((prev) => (prev.length > 1 ? prev.filter((_, j) => j !== i) : [makeBlankDraft()]));
+    setDrafts((prev) => (prev.length > 1 ? prev.filter((_, j) => j !== i) : [makeBlankDraft(cfg.unit.sampleSize)]));
   };
 
   const handleSave = async () => {
@@ -490,38 +499,29 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
         fail(`${label}: select a section`);
         return;
       }
-      if (d.batch_plan_id == null) {
-        fail(`${label}: select a batch`);
+      if (d.quality.trim() === "") {
+        fail(`${label}: enter the quality`);
         return;
       }
-      const weights = d.weights.map(Number);
-      const mrs = d.mr_pcts.map(Number);
-      if (
-        d.weights.some((w) => w.trim() === "") ||
-        weights.some((w) => !Number.isFinite(w) || w <= 0)
-      ) {
-        fail(`${label}: all ${SAMPLE_SIZE} weights must be positive numbers`);
-        return;
-      }
-      if (
-        d.mr_pcts.some((m) => m.trim() === "") ||
-        mrs.some((m) => !Number.isFinite(m) || m < 0)
-      ) {
-        fail(`${label}: all ${SAMPLE_SIZE} MR% readings must be non-negative numbers`);
+      const n = cfg.unit.sampleSize;
+      const { lines, summary } = computeRegister(d.weights, d.mr_pcts, cfg.unit);
+      if (summary == null) {
+        fail(`${label}: enter all ${n} weights (gm, > 0) and ${n} MR% readings (>= 0)`);
         return;
       }
       const row: CreateRowPayload = {
         section: d.section,
         mc_id: d.mc_id,
         spell_id: d.spell_id,
-        batch_plan_id: d.batch_plan_id,
-        weights,
-        mr_pcts: mrs,
+        quality: d.quality.trim(),
+        // Stored in the register's working unit (gm × factor), like Breaker Card.
+        weights: lines.map((l) => l.wt as number),
+        mr_pcts: lines.map((l) => l.mr as number),
       };
       if (cfg.hasTimeBand) row.time_band = d.time_band || null;
       if (cfg.hasDlv) {
         const dlv: (number | null)[] = [];
-        for (let k = 0; k < SAMPLE_SIZE; k++) {
+        for (let k = 0; k < cfg.unit.sampleSize; k++) {
           const raw = d.dlv_nos[k].trim();
           if (raw === "") {
             dlv.push(null);
@@ -537,6 +537,39 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
         row.dlv_nos = dlv;
       }
       rows.push(row);
+    }
+
+    if (editRow && editId) {
+      // Update the picked reading-set in place (server recomputes the stats).
+      const r = rows[0];
+      setSaving(true);
+      const { error: upErr } = await fetchWithCookie<{ data: { message: string } }>(
+        apiRoutesPortalMasters.SQC_REPORT_SLIVER_UPDATE,
+        "PUT",
+        {
+          test: cfg.test,
+          id: editId,
+          co_id: Number(coId),
+          section: r.section,
+          ...(cfg.hasTimeBand ? { time_band: r.time_band ?? null } : {}),
+          mc_id: r.mc_id,
+          spell_id: r.spell_id,
+          quality: r.quality,
+          weights: r.weights,
+          mr_pcts: r.mr_pcts,
+        }
+      );
+      setSaving(false);
+      if (upErr) {
+        fail(upErr);
+        return;
+      }
+      setSnackbar({ open: true, message: `Reading #${editId} updated`, severity: "success" });
+      cancelEdit();
+      loadSetup();
+      loadByDate();
+      loadHistory();
+      return;
     }
 
     setSaving(true);
@@ -560,7 +593,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
       message: `${data.data.count} reading(s) saved`,
       severity: "success",
     });
-    setDrafts([makeBlankDraft()]);
+    setDrafts([makeBlankDraft(cfg.unit.sampleSize)]);
     loadSetup();
     loadByDate();
     loadHistory();
@@ -599,7 +632,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
         time_band: r.time_band ?? "-",
         machine: r.machine_name ?? "-",
         spell: r.spell_code ?? "-",
-        batch: r.batch_plan_name ?? "-",
+        quality: r.quality || r.batch_plan_name || "-",
         calc_wt: fmt(r.calc_wt),
         calc_mr_pct: fmt(r.calc_mr_pct, 2),
         calc_corr_wt: fmt(r.calc_corr_wt),
@@ -620,14 +653,15 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
     cols.push(
       { field: "machine", headerName: "Machine", flex: 1, minWidth: 120 },
       { field: "spell", headerName: "Spell", flex: 0.6, minWidth: 80 },
-      { field: "batch", headerName: "Batch", flex: 1, minWidth: 120 },
-      { field: "calc_wt", headerName: "Avg Wt", flex: 0.7, minWidth: 90 },
+      { field: "quality", headerName: "Quality", flex: 1, minWidth: 120 },
+      { field: "calc_wt", headerName: "Avg Wt (lbs)", flex: 0.7, minWidth: 90 },
       { field: "calc_mr_pct", headerName: "MR%", flex: 0.6, minWidth: 80 },
-      { field: "calc_corr_wt", headerName: "Corr Wt", flex: 0.7, minWidth: 90 },
+      { field: "calc_corr_wt", headerName: "Regain (lbs)", flex: 0.7, minWidth: 90 },
       { field: "calc_cv_pct", headerName: "CV%", flex: 0.6, minWidth: 80 }
     );
     return cols;
   }, [cfg.hasTimeBand]);
+
 
   // ─── Render ─────────────────────────────────────────────────────────────
 
@@ -704,13 +738,11 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
               <Box
                 sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap", mb: 2 }}
               >
-                <TextField
-                  type="date"
+                <DateInputDMY
                   size="small"
                   label="Entry date"
                   value={entryDate}
-                  onChange={(e) => setEntryDate(e.target.value)}
-                  slotProps={{ inputLabel: { shrink: true } }}
+                  onChange={setEntryDate}
                 />
                 {savedCount > 0 && (
                   <Chip
@@ -722,8 +754,21 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                 )}
               </Box>
 
+              {editRow ? (
+                <Alert
+                  severity="info"
+                  sx={{ mb: 2 }}
+                  action={
+                    <Button color="inherit" size="small" onClick={cancelEdit}>
+                      Cancel edit
+                    </Button>
+                  }
+                >
+                  Editing reading #{editId} — change the boxes below and click Update Reading.
+                </Alert>
+              ) : null}
+
               {drafts.map((d, i) => {
-                const preview = previewDraftStats(d);
                 return (
                   <Paper key={i} variant="outlined" sx={{ p: 2, mb: 2 }}>
                     <Grid container spacing={1.5} alignItems="center">
@@ -806,21 +851,14 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                         </TextField>
                       </Grid>
                       <Grid size={{ xs: 12, sm: cfg.hasTimeBand ? 2.6 : 3.4 }}>
-                        <Autocomplete
+                        <TextField
+                          fullWidth
                           size="small"
-                          options={setup?.batches ?? []}
-                          getOptionLabel={(o) => o.plan_name ?? String(o.batch_plan_id)}
-                          value={
-                            (setup?.batches ?? []).find(
-                              (b) => b.batch_plan_id === d.batch_plan_id
-                            ) ?? null
-                          }
-                          onChange={(_, val) =>
-                            updateDraft(i, { batch_plan_id: val?.batch_plan_id ?? null })
-                          }
-                          renderInput={(params) => (
-                            <TextField {...params} label="Batch" size="small" />
-                          )}
+                          label="Quality"
+                          placeholder="e.g. 10.5 lbs"
+                          value={d.quality}
+                          onChange={(e) => updateDraft(i, { quality: e.target.value })}
+                          slotProps={{ htmlInput: { maxLength: 100 } }}
                         />
                       </Grid>
                       <Grid size={{ xs: 12, sm: 0.8 }}>
@@ -834,71 +872,30 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                       </Grid>
                     </Grid>
 
-                    <Grid container spacing={1.5} sx={{ mt: 0.5 }}>
-                      {Array.from({ length: SAMPLE_SIZE }, (_, k) => (
-                        <Grid key={k} size={{ xs: 12, sm: 3 }}>
-                          <Box sx={{ display: "flex", gap: 1 }}>
-                            <TextField
-                              size="small"
-                              type="number"
-                              label={`Wt ${k + 1}`}
-                              value={d.weights[k]}
-                              onChange={(e) =>
-                                updateDraftReading(i, "weights", k, e.target.value)
-                              }
-                              slotProps={{ htmlInput: { min: 0, step: 0.001 } }}
-                            />
-                            <TextField
-                              size="small"
-                              type="number"
-                              label={`MR% ${k + 1}`}
-                              value={d.mr_pcts[k]}
-                              onChange={(e) =>
-                                updateDraftReading(i, "mr_pcts", k, e.target.value)
-                              }
-                              slotProps={{ htmlInput: { min: 0, step: 0.01 } }}
-                            />
-                            {cfg.hasDlv && (
-                              <TextField
-                                size="small"
-                                type="number"
-                                label={`DLV ${k + 1}`}
-                                value={d.dlv_nos[k]}
-                                onChange={(e) =>
-                                  updateDraftReading(i, "dlv_nos", k, e.target.value)
-                                }
-                                slotProps={{ htmlInput: { min: 0, step: 1 } }}
-                              />
-                            )}
-                          </Box>
-                        </Grid>
-                      ))}
-                    </Grid>
-
-                    {preview && (
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{ mt: 1, display: "block" }}
-                      >
-                        Avg wt {preview.avgW} · Avg MR% {preview.avgM} · Corr wt{" "}
-                        {preview.corrWt} · SDev {preview.sdev} · CV% {preview.cv} (std MR{" "}
-                        {DRAW_STD_MR_PCT}%)
-                      </Typography>
-                    )}
+                    <Box sx={{ mt: 1.5, display: "flex", flexDirection: "column", gap: 1 }}>
+                      <RegisterReadingsTable
+                        unit={cfg.unit}
+                        grams={d.weights}
+                        mrs={d.mr_pcts}
+                        onGramChange={(k, v) => updateDraftReading(i, "weights", k, v)}
+                        onMrChange={(k, v) => updateDraftReading(i, "mr_pcts", k, v)}
+                      />
+                    </Box>
                   </Paper>
                 );
               })}
 
               <Box sx={{ display: "flex", gap: 1 }}>
-                <Button
-                  startIcon={<Plus size={16} />}
-                  onClick={() => setDrafts((prev) => [...prev, makeBlankDraft()])}
-                >
-                  Add Row
-                </Button>
+                {!editRow && (
+                  <Button
+                    startIcon={<Plus size={16} />}
+                    onClick={() => setDrafts((prev) => [...prev, makeBlankDraft(cfg.unit.sampleSize)])}
+                  >
+                    Add Row
+                  </Button>
+                )}
                 <Button variant="contained" onClick={handleSave} disabled={saving}>
-                  {saving ? "Saving..." : "Save Readings"}
+                  {saving ? "Saving..." : editRow ? "Update Reading" : "Save Readings"}
                 </Button>
               </Box>
             </Box>
@@ -907,15 +904,18 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
           {/* ─── Tab 1 — By Date ─────────────────────────────────────────── */}
           {tab === 1 && (
             <Box>
-              <TextField
-                type="date"
+              <DateInputDMY
                 size="small"
                 label="Date"
                 value={entryDate}
-                onChange={(e) => setEntryDate(e.target.value)}
-                slotProps={{ inputLabel: { shrink: true } }}
+                onChange={setEntryDate}
                 sx={{ mb: 2 }}
               />
+              {byDate && byDate.rows.length > 0 && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1 }}>
+                  Click a row to edit it in the Entry tab.
+                </Typography>
+              )}
 
               {byDateLoading ? (
                 <Typography variant="body2" color="text.secondary">
@@ -938,13 +938,13 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                           {cfg.hasTimeBand && <TableCell>Band</TableCell>}
                           <TableCell>Machine</TableCell>
                           <TableCell>Spell</TableCell>
-                          <TableCell>Batch</TableCell>
-                          <TableCell>Weights</TableCell>
+                          <TableCell>Quality</TableCell>
+                          <TableCell>{cfg.unit.wtLabel}</TableCell>
                           <TableCell>MR%</TableCell>
                           {cfg.hasDlv && <TableCell>DLV</TableCell>}
                           <TableCell align="right">Avg Wt</TableCell>
                           <TableCell align="right">Avg MR%</TableCell>
-                          <TableCell align="right">Corr Wt</TableCell>
+                          <TableCell align="right">Regain</TableCell>
                           <TableCell align="right">SDev</TableCell>
                           <TableCell align="right">CV%</TableCell>
                           <TableCell />
@@ -952,7 +952,13 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                       </TableHead>
                       <TableBody>
                         {byDate.rows.map((r, idx) => (
-                          <TableRow key={Number(r[cfg.idField] ?? idx)}>
+                          <TableRow
+                            key={Number(r[cfg.idField] ?? idx)}
+                            hover
+                            selected={editId != null && Number(r[cfg.idField]) === editId}
+                            onClick={() => startEdit(r)}
+                            sx={{ cursor: "pointer" }}
+                          >
                             <TableCell>{idx + 1}</TableCell>
                             <TableCell>{r.section ?? "-"}</TableCell>
                             {cfg.hasTimeBand && <TableCell>{r.time_band ?? "-"}</TableCell>}
@@ -961,7 +967,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                               {r.mech_code ? ` (${r.mech_code})` : ""}
                             </TableCell>
                             <TableCell>{r.spell_code ?? "-"}</TableCell>
-                            <TableCell>{r.batch_plan_name ?? "-"}</TableCell>
+                            <TableCell>{r.quality || r.batch_plan_name || "-"}</TableCell>
                             <TableCell>{joinNums(r.weights)}</TableCell>
                             <TableCell>{joinNums(r.mr_pcts)}</TableCell>
                             {cfg.hasDlv && <TableCell>{joinNums(r.dlv_nos)}</TableCell>}
@@ -970,7 +976,10 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                             <TableCell align="right">{fmt(r.calc_corr_wt)}</TableCell>
                             <TableCell align="right">{fmt(r.calc_sdev, 4)}</TableCell>
                             <TableCell align="right">{fmtCv(r.calc_cv_pct)}</TableCell>
-                            <TableCell>
+                            <TableCell onClick={(e) => e.stopPropagation()} sx={{ whiteSpace: "nowrap" }}>
+                              <IconButton aria-label="Edit reading" size="small" onClick={() => startEdit(r)}>
+                                <Pencil size={16} />
+                              </IconButton>
                               <IconButton
                                 aria-label="Delete reading"
                                 size="small"
@@ -1028,7 +1037,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                   {byDate.grand_averages.length > 0 && (
                     <>
                       <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                        Grand Averages (per batch)
+                        Grand Averages
                       </Typography>
                       <TableContainer
                         component={Paper}
@@ -1038,7 +1047,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                         <Table size="small">
                           <TableHead>
                             <TableRow>
-                              <TableCell>Batch</TableCell>
+                              <TableCell>Group</TableCell>
                               <TableCell align="right">Rows</TableCell>
                               <TableCell align="right">Obs</TableCell>
                               <TableCell align="right">MR%</TableCell>
@@ -1050,7 +1059,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
                             {byDate.grand_averages.map((g) => (
                               <TableRow key={g.batch_plan_id}>
                                 <TableCell>
-                                  {g.batch_plan_name ?? g.batch_plan_id}
+                                  {g.batch_plan_name ?? "All machines"}
                                 </TableCell>
                                 <TableCell align="right">{g.row_count}</TableCell>
                                 <TableCell align="right">{fmt(g.grand_obs)}</TableCell>
@@ -1075,7 +1084,7 @@ export default function SliverWtSqcPage({ variant }: { variant: SliverVariantKey
               <TextField
                 size="small"
                 label="Search"
-                placeholder="Batch, machine or section"
+                placeholder="Quality, machine or section"
                 value={searchInput}
                 onChange={(e) => {
                   setSearchInput(e.target.value);

@@ -20,9 +20,14 @@ export type WidthPicksSetup = {
 
 export type WidthPicksReadingRow = {
 	loom_id: number | null;
+	/** Free-typed register loom number (used when looms are not in the machine master). */
+	loom_no: string | null;
 	loom_name: string | null;
 	mech_code: string | null;
+	/** null = loom stopped ("—" on the register). */
 	width_cm: number | null;
+	/** Re-check width written beside a circled (below-standard) first reading. */
+	recheck_width_cm: number | null;
 	picks_dm: number | null;
 };
 
@@ -50,7 +55,9 @@ export type WidthPicksBlock = {
 	item_name: string | null;
 	std_width_cm: number | null;
 	std_picks: number | null;
+	cloth_type: string | null;
 	inspector_name: string | null;
+	remarks: string | null;
 	rows: WidthPicksReadingRow[];
 	width_summary: WidthSummary;
 	picks_summary: PicksSummary;
@@ -65,7 +72,13 @@ export type WidthPicksHistoryRow = {
 	item_name: string | null;
 	std_width_cm: number | null;
 	std_picks: number | null;
+	cloth_type: string | null;
 	inspector_name: string | null;
 	updated_date_time: string | null;
 	loom_count: number;
 };
+
+/** Register label for a loom reading: typed loom no, else machine code/name. */
+export function loomLabel(r: Pick<WidthPicksReadingRow, "loom_no" | "mech_code" | "loom_name" | "loom_id">): string {
+	return r.loom_no ?? r.mech_code ?? r.loom_name ?? (r.loom_id != null ? `#${r.loom_id}` : "—");
+}

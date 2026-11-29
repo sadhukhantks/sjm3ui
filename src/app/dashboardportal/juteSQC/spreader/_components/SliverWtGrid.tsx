@@ -22,7 +22,7 @@ import {
 	Tooltip,
 	Typography,
 } from "@mui/material";
-import { Eye as ViewIcon, Trash2 as DeleteIcon, X as CloseIcon } from "lucide-react";
+import { Eye as ViewIcon, Pencil as EditIcon, Trash2 as DeleteIcon, X as CloseIcon } from "lucide-react";
 import { DataGrid, type GridColDef, type GridPaginationModel } from "@mui/x-data-grid";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
@@ -37,6 +37,10 @@ type Props = {
 	refreshKey: number;
 	/** Called after a delete so the page can refresh the by-date view. */
 	onChanged: () => void;
+	/** Day row clicked (or pencil) — load it into the entry form for editing. */
+	onEdit?: (row: SliverWtRow) => void;
+	/** Sample currently being edited (highlighted). */
+	editingId?: number | null;
 };
 
 const fmt = (v: number | null | undefined, d = 2) => (v == null ? "—" : Number(v).toFixed(d));
@@ -47,7 +51,7 @@ const fmtCv = (v: number | null | undefined) => (v == null ? "—" : `${(Number(
  * R-08-03 read side: today's samples (by-date, delete + detail), plus the
  * paginated all-dates history (search + detail via by_id + delete).
  */
-export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChanged }: Props) {
+export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChanged, onEdit, editingId }: Props) {
 	const [snack, setSnack] = React.useState<string | null>(null);
 	const [detail, setDetail] = React.useState<SliverWtRow | null>(null);
 
@@ -147,7 +151,7 @@ export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChange
 				field: "jute_quality",
 				headerName: "Quality",
 				width: 150,
-				valueGetter: (_v, row) => row.jute_quality ?? row.item_code ?? "—",
+				valueGetter: (_v, row) => row.quality || row.jute_quality || row.item_code || "—",
 			},
 			{
 				field: "calc_avg_obs",
@@ -193,11 +197,18 @@ export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChange
 			{
 				field: "actions",
 				headerName: "",
-				width: 90,
+				width: 120,
 				sortable: false,
 				filterable: false,
 				renderCell: (params) => (
-					<Box>
+					<Box onClick={(e) => e.stopPropagation()}>
+						{onEdit ? (
+							<Tooltip title="Edit sample">
+								<IconButton size="small" onClick={() => onEdit(params.row)}>
+									<EditIcon size={16} />
+								</IconButton>
+							</Tooltip>
+						) : null}
 						<Tooltip title="View readings">
 							<IconButton size="small" onClick={() => setDetail(params.row)}>
 								<ViewIcon size={16} />
@@ -217,7 +228,7 @@ export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChange
 			},
 			...statCols,
 		],
-		[statCols, handleDelete]
+		[statCols, handleDelete, onEdit]
 	);
 
 	const histCols = React.useMemo<GridColDef<SliverWtRow>[]>(
@@ -266,7 +277,7 @@ export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChange
 		<Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
 			<Box>
 				<Typography variant="subtitle2" sx={{ mb: 1 }}>
-					Samples for selected date
+					Samples for selected date{onEdit ? " — click a row to edit it" : ""}
 				</Typography>
 				<Box sx={{ width: "100%", overflowX: "auto" }}>
 					<DataGrid
@@ -275,11 +286,19 @@ export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChange
 						getRowId={(row) => row.spreader_sliver_wt_id}
 						columns={dayCols}
 						loading={loading}
+						onRowClick={onEdit ? (params) => onEdit(params.row) : undefined}
+						getRowClassName={(params) =>
+							params.row.spreader_sliver_wt_id === editingId ? "row-editing" : ""
+						}
 						disableRowSelectionOnClick
 						density="compact"
 						pageSizeOptions={[10, 25]}
 						initialState={{ pagination: { paginationModel: { pageSize: 10, page: 0 } } }}
-						sx={{ minWidth: 1000 }}
+						sx={{
+							minWidth: 1000,
+							"& .MuiDataGrid-row": { cursor: onEdit ? "pointer" : undefined },
+							"& .row-editing": { bgcolor: "action.selected" },
+						}}
 					/>
 				</Box>
 			</Box>
@@ -333,7 +352,7 @@ export default function SliverWtGrid({ coId, rows, loading, refreshKey, onChange
 								<Chip size="small" label={`Spell: ${detail.spell_code ?? "—"}`} />
 								<Chip size="small" label={`Category: ${detail.category ?? "—"}`} />
 								<Chip size="small" label={`Machine: ${detail.machine_name ?? "—"}`} />
-								<Chip size="small" label={`Quality: ${detail.jute_quality ?? "—"}`} />
+								<Chip size="small" label={`Quality: ${detail.quality || detail.jute_quality || "—"}`} />
 								<Chip size="small" label={`Std MR%: ${fmt(detail.std_mr_pct)}`} />
 								<Chip
 									size="small"

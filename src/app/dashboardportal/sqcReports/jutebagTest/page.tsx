@@ -134,6 +134,7 @@ function JuteBagTestReport() {
   return (
     <SqcReportShell
       title="Jute Bag Test Report"
+      reportKey="jute_bag_test"
       filters={filters}
       loading={loading}
       error={error}

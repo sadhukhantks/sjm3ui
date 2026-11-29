@@ -172,7 +172,13 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 				width: 90,
 				valueGetter: (_value, row) =>
 					row.spell_code ?? (row.spell_id != null ? `#${row.spell_id}` : "—"),
+			},			{
+				field: "quality",
+				headerName: "Quality",
+				width: 150,
+				valueGetter: (_value, row) => row.quality || row.jute_quality || "—",
 			},
+
 			{
 				field: "machine_name",
 				headerName: "Machine",
@@ -181,16 +187,8 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 					row.machine_name ?? (row.mc_id != null ? `MC #${row.mc_id}` : "—"),
 			},
 			{
-				field: "batch_plan_name",
-				headerName: "Batch",
-				width: 150,
-				valueGetter: (_value, row) =>
-					row.batch_plan_name ??
-					(row.batch_plan_id != null ? `Batch #${row.batch_plan_id}` : "—"),
-			},
-			{
 				field: "calc_wt",
-				headerName: "Avg Wt",
+				headerName: "Avg Wt (lbs)",
 				width: 100,
 				valueGetter: (_value, row) => fmt(row.calc_wt, 3),
 			},
@@ -202,7 +200,7 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 			},
 			{
 				field: "calc_corr_wt",
-				headerName: "Corr Wt",
+				headerName: "Regain (lbs)",
 				width: 100,
 				valueGetter: (_value, row) => fmt(row.calc_corr_wt, 3),
 			},
@@ -219,7 +217,7 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 	return (
 		<Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
 			<TextField
-				label="Search machine / batch / quality"
+				label="Search machine / quality"
 				size="small"
 				value={search}
 				onChange={(e) => {
@@ -275,13 +273,7 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 										["Section", viewRow.section ?? "—"],
 										["Spell", viewRow.spell_code ?? "—"],
 										["Machine", viewRow.machine_name ?? "—"],
-										[
-											"Batch",
-											viewRow.batch_plan_name ??
-												(viewRow.batch_plan_id != null
-													? `Batch #${viewRow.batch_plan_id}`
-													: "—"),
-										],
+										["Quality", viewRow.quality || viewRow.jute_quality || "—"],
 										["STD MR %", fmt(viewRow.std_mr_pct, 2)],
 									] as const
 								).map(([label, value]) => (
@@ -298,7 +290,7 @@ export default function HistoryTable({ coId, branchId, version, onChanged }: Pro
 									<TableHead>
 										<TableRow>
 											<TableCell>#</TableCell>
-											<TableCell align="right">WEIGHT (LB/5 yds)</TableCell>
+											<TableCell align="right">WT (lbs/100 yds)</TableCell>
 											<TableCell align="right">MR %</TableCell>
 										</TableRow>
 									</TableHead>

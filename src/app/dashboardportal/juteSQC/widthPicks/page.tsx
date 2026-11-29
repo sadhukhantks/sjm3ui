@@ -16,7 +16,7 @@ import { useSidebarContext } from "@/components/dashboard/sidebarContext";
 import { todayISO } from "@/app/dashboardportal/juteProduction/spinning/utils/spinningCalc";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
-import type { WidthPicksBlock, WidthPicksSetup } from "./types";
+import type { WidthPicksBlock, WidthPicksHistoryRow, WidthPicksSetup } from "./types";
 import WidthPicksForm from "./_components/WidthPicksForm";
 import WidthPicksByDate from "./_components/WidthPicksByDate";
 import WidthPicksHistory from "./_components/WidthPicksHistory";
@@ -85,6 +85,8 @@ export default function WidthPicksSqcPage() {
 	const [blocks, setBlocks] = React.useState<WidthPicksBlock[]>([]);
 	const [blocksLoading, setBlocksLoading] = React.useState(false);
 	const [blocksError, setBlocksError] = React.useState<string | null>(null);
+	// Date the current `blocks` belong to (guards the History → Edit hand-off).
+	const [blocksDate, setBlocksDate] = React.useState<string | null>(null);
 	React.useEffect(() => {
 		if (!coId || branchId == null || !entryDate) {
 			setBlocks([]);
@@ -98,6 +100,7 @@ export default function WidthPicksSqcPage() {
 				if (cancelled) return;
 				setBlocksError(error);
 				setBlocks(error ? [] : data?.data?.blocks ?? []);
+				setBlocksDate(entryDate);
 				setBlocksLoading(false);
 			}
 		);
@@ -108,9 +111,38 @@ export default function WidthPicksSqcPage() {
 
 	const refresh = React.useCallback(() => setVersion((v) => v + 1), []);
 
+	// Edit: the saved sheet loaded into the form. From History we first switch to the
+	// sheet's date, then pick it out of the by-date blocks once they load.
+	const [editing, setEditing] = React.useState<WidthPicksBlock | null>(null);
+	const [pendingEdit, setPendingEdit] = React.useState<{ id: number; date: string } | null>(null);
+	const formTopRef = React.useRef<HTMLDivElement>(null);
+
+	const startEdit = React.useCallback((block: WidthPicksBlock) => {
+		setEditing(block);
+		formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+	}, []);
+	const cancelEdit = React.useCallback(() => setEditing(null), []);
+
+	const editFromHistory = React.useCallback((row: WidthPicksHistoryRow) => {
+		if (!row.entry_date) return;
+		const date = row.entry_date.slice(0, 10);
+		setEditing(null);
+		setEntryDate(date);
+		setPendingEdit({ id: row.width_picks_id, date });
+	}, []);
+
+	React.useEffect(() => {
+		// Wait until the by-date blocks for the sheet's date have actually loaded.
+		if (!pendingEdit || blocksLoading || blocksDate !== pendingEdit.date) return;
+		const block = blocks.find((b) => b.width_picks_id === pendingEdit.id);
+		if (block) startEdit(block);
+		else setSnack(`Sheet #${pendingEdit.id} is not in the selected branch for that date`);
+		setPendingEdit(null);
+	}, [pendingEdit, blocks, blocksLoading, blocksDate, startEdit]);
+
 	const handleDelete = React.useCallback(
 		async (id: number) => {
-			if (!confirm(`Delete Width & Picks group #${id}?`)) return;
+			if (!confirm(`Delete width check sheet #${id}?`)) return;
 			const { error } = await fetchWithCookie<{ message: string }>(
 				apiRoutesPortalMasters.WIDTH_PICKS_DELETE,
 				"POST",
@@ -120,7 +152,8 @@ export default function WidthPicksSqcPage() {
 				setSnack(error);
 				return;
 			}
-			setSnack(`Deleted Width & Picks group #${id}`);
+			setSnack(`Deleted width check sheet #${id}`);
+			setEditing((e) => (e?.width_picks_id === id ? null : e));
 			refresh();
 		},
 		[coId, refresh]
@@ -147,12 +180,10 @@ export default function WidthPicksSqcPage() {
 	return (
 		<Box sx={{ p: { xs: 1.5, md: 3 } }}>
 			<Typography variant="h5" sx={{ fontWeight: 600 }}>
-				Width &amp; Picks SQC
+				Loom Width Check
 			</Typography>
 			<Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-				R-08-21 — on-loom dimensional QC. One save = one (date, cloth quality) group: standard
-				width/picks snapshot plus loom readings; tolerance and picks statistics are computed
-				server-side.
+				R-08-21 — one save = one register sheet (date + cloth quality).
 			</Typography>
 
 			{sidebarBranchIds.length > 1 ? (
@@ -180,13 +211,20 @@ export default function WidthPicksSqcPage() {
 				<Alert severity="info">Select a branch to load Width &amp; Picks SQC data.</Alert>
 			) : (
 				<Box sx={{ display: "flex", flexDirection: "column", gap: 3 }}>
-					<Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+					<Box
+						ref={formTopRef}
+						sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap", scrollMarginTop: 80 }}
+					>
 						<Typography variant="subtitle2">Entry date</Typography>
 						<TextField
 							type="date"
 							size="small"
 							value={entryDate}
-							onChange={(e) => setEntryDate(e.target.value)}
+							onChange={(e) => {
+								// Changing the date drops an edit in progress (it belongs to the old date).
+								setEditing(null);
+								setEntryDate(e.target.value);
+							}}
 							InputLabelProps={{ shrink: true }}
 						/>
 					</Box>
@@ -203,6 +241,10 @@ export default function WidthPicksSqcPage() {
 							entryDate={entryDate}
 							setup={setup}
 							onSaved={refresh}
+							editing={editing}
+							onCancelEdit={cancelEdit}
+							existingSheets={blocksDate === entryDate ? blocks : []}
+							onEditExisting={startEdit}
 						/>
 					)}
 
@@ -210,12 +252,23 @@ export default function WidthPicksSqcPage() {
 
 					<Typography variant="subtitle2">Entries on {entryDate}</Typography>
 					{blocksError ? <Alert severity="error">{blocksError}</Alert> : null}
-					<WidthPicksByDate blocks={blocks} loading={blocksLoading} onDelete={handleDelete} />
+					<WidthPicksByDate
+						blocks={blocks}
+						loading={blocksLoading}
+						onDelete={handleDelete}
+						onEdit={startEdit}
+						editingId={editing?.width_picks_id ?? null}
+					/>
 
 					<Divider />
 
 					<Typography variant="subtitle2">History</Typography>
-					<WidthPicksHistory coId={coId} version={version} onDelete={handleDelete} />
+					<WidthPicksHistory
+						coId={coId}
+						version={version}
+						onDelete={handleDelete}
+						onEdit={editFromHistory}
+					/>
 				</Box>
 			)}
 

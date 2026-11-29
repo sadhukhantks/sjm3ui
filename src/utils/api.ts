@@ -597,6 +597,7 @@ const apiRoutesPortalMasters = {
     // Jute SQC - Width & Picks
     WIDTH_PICKS_CREATE_SETUP: `${API_URL}/juteSQC/width_picks_create_setup`,
     WIDTH_PICKS_CREATE: `${API_URL}/juteSQC/create_width_picks`,
+    WIDTH_PICKS_UPDATE: `${API_URL}/juteSQC/update_width_picks`,
     WIDTH_PICKS_BY_DATE: `${API_URL}/juteSQC/get_width_picks_by_date`,
     WIDTH_PICKS_TABLE: `${API_URL}/juteSQC/get_width_picks_table`,
     WIDTH_PICKS_DELETE: `${API_URL}/juteSQC/delete_width_picks`,
@@ -620,6 +621,10 @@ const apiRoutesPortalMasters = {
     BAG_CHECK_DELETE: `${API_URL}/juteSQC/delete_bag_check`,
     // SQC Reports
     SQC_REPORT_SLIVER_WEIGHT: `${API_URL}/juteSQC/sqc_report_sliver_weight`,
+    SQC_REPORT_SLIVER_UPDATE: `${API_URL}/juteSQC/sqc_report_sliver_update`,
+    SQC_REPORT_UPLOAD: `${API_URL}/juteSQC/sqc_report_upload`,
+    SQC_REPORT_UPLOADS: `${API_URL}/juteSQC/sqc_report_uploads`,
+    SQC_REPORT_UPLOAD_FILE: `${API_URL}/juteSQC/sqc_report_upload_file`,
     // Jute SQC - Packing MR%
     PACKING_MR_CREATE_SETUP: `${API_URL}/juteSQC/packing_mr_create_setup`,
     PACKING_MR_CREATE: `${API_URL}/juteSQC/create_packing_mr`,

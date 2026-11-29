@@ -138,6 +138,7 @@ function YarnTestReport() {
   return (
     <SqcReportShell
       title="Yarn Test Report"
+      reportKey="yarn_test"
       filters={filters}
       loading={qr.loading || count.loading}
       error={qr.error ?? count.error}
