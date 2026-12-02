@@ -29,9 +29,9 @@ const AGG_COLS: { key: BagCheckAggCol; label: string }[] = [
 	{ key: "width_cm", label: "Wid (cm)" },
 	{ key: "ends_dm", label: "Ends/dm" },
 	{ key: "picks_dm", label: "Picks/dm" },
-	{ key: "mr_pct", label: "MR %" },
-	{ key: "bag_wt_gm", label: "Wt (gm)" },
 	{ key: "stitch_dm", label: "Stitch/dm" },
+	{ key: "bag_wt_gm", label: "Wt (gm)" },
+	{ key: "mr_pct", label: "MR %" },
 	{ key: "corr_wt_gm", label: "Corr wt (gm)" },
 ];
 
