@@ -256,7 +256,7 @@ export default function QrCv15aSqcPage() {
 				Yarn QR-CV Special SQC
 			</Typography>
 			<Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-				R-08-15A — Yarn QR% &amp; CV% special-purpose test (12 b/s readings per test).
+				R-08-15A — Yarn QR% &amp; CV% special-purpose test (20 b/s readings per test).
 			</Typography>
 
 			{sidebarBranchIds.length > 1 ? (

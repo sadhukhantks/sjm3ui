@@ -11,6 +11,7 @@ export type LoomOption = {
 	machine_id: number;
 	machine_name: string | null;
 	mech_code: string | null;
+	mech_shr_code: string | null;
 };
 
 export type WidthPicksSetup = {

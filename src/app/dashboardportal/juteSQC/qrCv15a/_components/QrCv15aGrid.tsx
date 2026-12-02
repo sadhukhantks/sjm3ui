@@ -20,7 +20,7 @@ function fmt(value: number | null | undefined, digits = 2): string {
 	return value != null ? Number(value).toFixed(digits) : "—";
 }
 
-// Flat 12-reading strip for one expanded test.
+// Flat 20-reading strip for one expanded test.
 function GroupDetail({ group }: { group: QrCv15aGroup }) {
 	const readings = group.readings ?? [];
 	if (readings.length === 0) {

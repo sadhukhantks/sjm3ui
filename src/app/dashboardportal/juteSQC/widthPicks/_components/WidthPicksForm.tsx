@@ -15,7 +15,7 @@ import { Plus as AddIcon, Save as SaveIcon } from "lucide-react";
 import { z } from "zod";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
-import type { WidthPicksBlock, WidthPicksSetup } from "../types";
+import type { LoomOption, WidthPicksBlock, WidthPicksSetup } from "../types";
 
 type Props = {
 	coId: string;
@@ -26,6 +26,10 @@ type Props = {
 	/** Saved sheet being edited; null = new sheet. */
 	editing: WidthPicksBlock | null;
 	onCancelEdit: () => void;
+	/** The sheet was opened by picking the date, not by clicking Edit. */
+	autoOpened: boolean;
+	/** True while the form holds unsaved loom readings (read by the page before replacing them). */
+	dirtyRef: React.MutableRefObject<boolean>;
 	/** Sheets already saved for this date (one per cloth quality). */
 	existingSheets: WidthPicksBlock[];
 	/** Open a saved sheet for editing (used when its quality is picked again). */
@@ -34,10 +38,12 @@ type Props = {
 
 /**
  * One register line: loom no, first width reading and (when the first reading is circled,
- * i.e. below standard) the re-check width. Loom no with no width = loom stopped ("—").
+ * i.e. below standard) the re-check width. Width "-" = loom stopped. On a `locked` line
+ * (loom no from the machine master or a saved sheet, not editable) a blank width = not
+ * checked, and the line is not saved.
  */
-type RowState = { loomNo: string; width: string; recheck: string };
-type RowField = keyof RowState;
+type RowState = { loomNo: string; width: string; recheck: string; locked: boolean };
+type RowField = "loomNo" | "width" | "recheck";
 
 /** The paper register holds ~40 lines × 3 columns. */
 const INITIAL_ROWS = 120;
@@ -47,18 +53,48 @@ const REGISTER_COLUMNS = 3;
 // Default standard width (cm) for this mill's cloth; editable per group.
 const DEFAULT_STD_WIDTH_CM = "57";
 
-const emptyRow = (): RowState => ({ loomNo: "", width: "", recheck: "" });
+const emptyRow = (): RowState => ({ loomNo: "", width: "", recheck: "", locked: false });
 const blankRows = (n: number) => Array.from({ length: n }, emptyRow);
 
 const numText = (v: number | null) => (v == null ? "" : String(v));
 
-/** Saved sheet → register lines (padded with blanks up to the usual register size). */
-function rowsFromBlock(block: WidthPicksBlock): RowState[] {
-	const filled = block.rows.map((r) => ({
-		loomNo: r.loom_no ?? r.mech_code ?? r.loom_name ?? "",
-		width: numText(r.width_cm),
-		recheck: numText(r.recheck_width_cm),
+/** Register loom number of a machine ("1", "S4-1"). */
+const loomNoOf = (l: LoomOption) => (l.mech_shr_code || l.machine_name || l.mech_code || "").trim();
+const loomKey = (s: string) => s.trim().toUpperCase();
+/** What is typed in Width for a stopped loom. */
+const STOPPED = "-";
+const isStoppedWidth = (s: string) => /^[-–—]$/.test(s.trim());
+/** Loom that nobody entered a reading for. */
+const isUnchecked = (r: RowState) => r.locked && r.width.trim() === "" && r.recheck.trim() === "";
+
+/**
+ * Register lines: every machine-master loom in order, with the saved reading (if any) beside
+ * it, then saved looms that are not in the master. Blank lines only when there is no master.
+ */
+function buildRows(looms: LoomOption[], block: WidthPicksBlock | null): RowState[] {
+	const saved = (block?.rows ?? []).map((r) => ({
+		loomId: r.loom_id,
+		row: {
+			loomNo: r.loom_no ?? r.mech_code ?? r.loom_name ?? "",
+			width: r.width_cm == null ? STOPPED : numText(r.width_cm),
+			recheck: numText(r.recheck_width_cm),
+			locked: true,
+		},
 	}));
+	const used = new Set<number>();
+	const masterRows = looms.map((l): RowState => {
+		const no = loomNoOf(l);
+		const at = saved.findIndex(
+			(s, i) =>
+				!used.has(i) &&
+				(s.loomId != null ? s.loomId === l.machine_id : loomKey(s.row.loomNo) === loomKey(no))
+		);
+		if (at < 0) return { ...emptyRow(), loomNo: no, locked: true };
+		used.add(at);
+		return saved[at].row;
+	});
+	const filled = [...masterRows, ...saved.filter((_, i) => !used.has(i)).map((s) => s.row)];
+	if (looms.length > 0) return filled;
 	return [...filled, ...blankRows(Math.max(INITIAL_ROWS - filled.length, ADD_ROWS))];
 }
 
@@ -116,7 +152,7 @@ const RegisterRow = React.memo(function RegisterRow({
 	const w = num(row.width);
 	// The register circles a reading narrower than the standard width.
 	const circled = w != null && stdWidth != null && w < stdWidth;
-	const stopped = row.loomNo.trim() !== "" && row.width.trim() === "";
+	const stopped = !row.locked && row.loomNo.trim() !== "" && row.width.trim() === "";
 	const keyDown = (field: RowField) => (e: React.KeyboardEvent) => {
 		if (e.key === "Enter") {
 			e.preventDefault();
@@ -134,8 +170,13 @@ const RegisterRow = React.memo(function RegisterRow({
 				onChange={(e) => onChange(index, "loomNo", e.target.value)}
 				onKeyDown={keyDown("loomNo")}
 				inputRef={(el: HTMLInputElement | null) => registerInput(`${index}-loomNo`, el)}
-				inputProps={{ "aria-label": `Row ${index + 1} loom no`, maxLength: 20 }}
-				sx={cell}
+				inputProps={{
+					"aria-label": `Row ${index + 1} loom no`,
+					maxLength: 20,
+					readOnly: row.locked,
+					tabIndex: row.locked ? -1 : undefined,
+				}}
+				sx={row.locked ? { ...cell, "& .MuiInputBase-root": { bgcolor: "action.hover" } } : cell}
 			/>
 			<TextField
 				size="small"
@@ -145,7 +186,7 @@ const RegisterRow = React.memo(function RegisterRow({
 				onChange={(e) => onChange(index, "width", e.target.value)}
 				onKeyDown={keyDown("width")}
 				inputRef={(el: HTMLInputElement | null) => registerInput(`${index}-width`, el)}
-				inputProps={{ "aria-label": `Row ${index + 1} width`, inputMode: "decimal" }}
+				inputProps={{ "aria-label": `Row ${index + 1} width`, inputMode: "text" }}
 				sx={{
 					...cell,
 					...(circled && { "& .MuiInputBase-input": { ...cell["& .MuiInputBase-input"], color: "error.main", fontWeight: 700 } }),
@@ -174,6 +215,8 @@ export default function WidthPicksForm({
 	onSaved,
 	editing,
 	onCancelEdit,
+	autoOpened,
+	dirtyRef,
 	existingSheets,
 	onEditExisting,
 }: Props) {
@@ -182,32 +225,48 @@ export default function WidthPicksForm({
 	const [stdWidth, setStdWidth] = React.useState(DEFAULT_STD_WIDTH_CM);
 	const [inspector, setInspector] = React.useState("");
 	const [remarks, setRemarks] = React.useState("");
-	const [rows, setRows] = React.useState<RowState[]>(() => blankRows(INITIAL_ROWS));
+	const [rows, setRows] = React.useState<RowState[]>(() => buildRows(setup.looms, null));
 	const [saving, setSaving] = React.useState(false);
 	const [error, setError] = React.useState<string | null>(null);
 	const [snack, setSnack] = React.useState<string | null>(null);
 
 	const stdWidthN = num(stdWidth);
 
-	// Load a saved sheet into the form when Edit is clicked.
+	const resetSheet = React.useCallback(() => {
+		setRows(buildRows(setup.looms, null));
+		setRemarks("");
+		setError(null);
+		dirtyRef.current = false;
+	}, [setup.looms, dirtyRef]);
+
+	// New date: start from the master looms. Must stay above the load effect below, so a
+	// saved sheet for that date wins.
 	React.useEffect(() => {
-		if (!editing) return;
+		resetSheet();
+	}, [entryDate, resetSheet]);
+
+	// Load a saved sheet into the form (date picked, or Edit clicked).
+	const wasEditingRef = React.useRef(false);
+	React.useEffect(() => {
+		if (!editing) {
+			// The open sheet was closed (e.g. deleted): don't leave its readings behind.
+			if (wasEditingRef.current) resetSheet();
+			wasEditingRef.current = false;
+			return;
+		}
+		wasEditingRef.current = true;
 		setItemId(editing.item_id ?? "");
 		setClothType(editing.cloth_type ?? "");
 		setStdWidth(numText(editing.std_width_cm) || DEFAULT_STD_WIDTH_CM);
 		setInspector(editing.inspector_name ?? "");
 		setRemarks(editing.remarks ?? "");
-		setRows(rowsFromBlock(editing));
+		setRows(buildRows(setup.looms, editing));
 		setError(null);
-	}, [editing]);
-
-	const resetSheet = React.useCallback(() => {
-		setRows(blankRows(INITIAL_ROWS));
-		setRemarks("");
-		setError(null);
-	}, []);
+		dirtyRef.current = false;
+	}, [editing, setup.looms, resetSheet, dirtyRef]);
 
 	const cancelEdit = () => {
+		if (dirtyRef.current && !confirm("Discard the unsaved loom readings?")) return;
 		resetSheet();
 		onCancelEdit();
 	};
@@ -224,6 +283,7 @@ export default function WidthPicksForm({
 	stdRef.current = stdWidthN;
 
 	const onChange = React.useCallback((i: number, field: RowField, value: string) => {
+		dirtyRef.current = true;
 		setRows((prev) => {
 			const next = prev.slice();
 			const r = { ...next[i], [field]: value };
@@ -236,13 +296,15 @@ export default function WidthPicksForm({
 			next[i] = r;
 			return next;
 		});
-	}, []);
+	}, [dirtyRef]);
 
 	const onEnter = React.useCallback((i: number, field: RowField) => {
 		const r = rowsRef.current[i];
 		const w = num(r.width);
 		const std = stdRef.current;
-		let target = `${i + 1}-loomNo`;
+		// The loom no is usually pre-filled: go straight to the next width.
+		const nextFilled = (rowsRef.current[i + 1]?.loomNo ?? "").trim() !== "";
+		let target = `${i + 1}-${nextFilled ? "width" : "loomNo"}`;
 		if (field === "loomNo") target = `${i}-width`;
 		else if (field === "width" && w != null && std != null && w < std) target = `${i}-recheck`;
 		inputs.current.get(target)?.focus();
@@ -252,7 +314,7 @@ export default function WidthPicksForm({
 
 	// Live tally, as written at the foot of the register.
 	const tally = React.useMemo(() => {
-		const used = rows.filter((r) => r.loomNo.trim() !== "");
+		const used = rows.filter((r) => r.loomNo.trim() !== "" && !isUnchecked(r));
 		const running = used.filter((r) => num(r.width) != null);
 		const finals = running.map((r) => num(r.recheck) ?? (num(r.width) as number));
 		const below = stdWidthN == null ? 0 : running.filter((r) => (num(r.width) as number) < stdWidthN).length;
@@ -263,7 +325,14 @@ export default function WidthPicksForm({
 	const loomIdByCode = React.useMemo(() => {
 		const m = new Map<string, number>();
 		for (const l of setup.looms) {
-			if (l.mech_code) m.set(l.mech_code.trim().toUpperCase(), l.machine_id);
+			// Short code (the register loom no) is set last so it wins any clash.
+			for (const code of [l.mech_code, l.machine_name]) {
+				if (code && !m.has(loomKey(code))) m.set(loomKey(code), l.machine_id);
+			}
+		}
+		for (const l of setup.looms) {
+			const no = loomNoOf(l);
+			if (no) m.set(loomKey(no), l.machine_id);
 		}
 		return m;
 	}, [setup.looms]);
@@ -275,6 +344,7 @@ export default function WidthPicksForm({
 
 		const touched = rows
 			.map((r, i) => ({ r, i }))
+			.filter(({ r }) => !isUnchecked(r))
 			.filter(({ r }) => r.loomNo.trim() !== "" || r.width.trim() !== "" || r.recheck.trim() !== "");
 		if (touched.length === 0) return setError("Enter at least one loom.");
 
@@ -284,8 +354,8 @@ export default function WidthPicksForm({
 			if (!loom) return setError(`Row ${i + 1}: enter the loom no.`);
 			if (seen.has(loom.toUpperCase())) return setError(`Loom ${loom} is entered twice.`);
 			seen.add(loom.toUpperCase());
-			if (r.width.trim() !== "" && (num(r.width) ?? 0) <= 0)
-				return setError(`Loom ${loom}: width must be a number greater than 0.`);
+			if (r.width.trim() !== "" && !isStoppedWidth(r.width) && (num(r.width) ?? 0) <= 0)
+				return setError(`Loom ${loom}: width must be a number greater than 0, or - if stopped.`);
 			if (r.recheck.trim() !== "" && (num(r.recheck) ?? 0) <= 0)
 				return setError(`Loom ${loom}: re-check width must be a number greater than 0.`);
 		}
@@ -363,7 +433,7 @@ export default function WidthPicksForm({
 					severity="warning"
 					action={
 						<Button color="inherit" size="small" onClick={cancelEdit}>
-							Cancel edit
+							{autoOpened ? "New sheet" : "Cancel edit"}
 						</Button>
 					}
 				>
@@ -392,9 +462,17 @@ export default function WidthPicksForm({
 							(b) => b.item_id === id && b.width_picks_id !== editing?.width_picks_id
 						);
 						if (saved) {
+							if (dirtyRef.current && !confirm("Discard the unsaved loom readings?")) return;
 							setSnack(`Sheet #${saved.width_picks_id} already exists for this quality today, opened for editing`);
 							onEditExisting(saved);
 							return;
+						}
+						// On a sheet opened by date, another quality means a new sheet, not a change to
+						// the saved one. (After clicking Edit it corrects the saved sheet's quality.)
+						if (editing && autoOpened && id !== "" && id !== editing.item_id) {
+							if (dirtyRef.current && !confirm("Discard the unsaved loom readings and start a new sheet?")) return;
+							resetSheet();
+							onCancelEdit();
 						}
 						setItemId(id);
 					}}
@@ -431,9 +509,9 @@ export default function WidthPicksForm({
 			<Divider />
 
 			<Typography variant="body2" color="text.secondary">
-				Type the loom no, then width. Press Enter to move on. Leave width blank for a stopped
-				loom (—). A width below standard is circled in red; enter the re-check reading beside
-				it. Empty lines are skipped.
+				Loom numbers come from the machine master. Type the width and press Enter to move on.
+				Type - for a stopped loom. Looms left blank are not saved. A width below standard is
+				circled in red; enter the re-check reading beside it.
 			</Typography>
 
 			{/* Register: 3 side-by-side columns on desktop, one list on phones. */}
@@ -463,11 +541,13 @@ export default function WidthPicksForm({
 					</React.Fragment>
 				))}
 			</Box>
-			<Box>
-				<Button startIcon={<AddIcon size={16} />} onClick={addRows} size="small">
-					Add {ADD_ROWS} lines
-				</Button>
-			</Box>
+			{setup.looms.length === 0 ? (
+				<Box>
+					<Button startIcon={<AddIcon size={16} />} onClick={addRows} size="small">
+						Add {ADD_ROWS} lines
+					</Button>
+				</Box>
+			) : null}
 
 			<Box sx={{ display: "flex", gap: 3, flexWrap: "wrap", fontSize: 14 }}>
 				<span>Looms: {tally.looms}</span>

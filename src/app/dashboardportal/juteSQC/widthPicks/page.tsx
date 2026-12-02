@@ -87,6 +87,7 @@ export default function WidthPicksSqcPage() {
 	const [blocksError, setBlocksError] = React.useState<string | null>(null);
 	// Date the current `blocks` belong to (guards the History → Edit hand-off).
 	const [blocksDate, setBlocksDate] = React.useState<string | null>(null);
+	const [blocksBranch, setBlocksBranch] = React.useState<number | null>(null);
 	React.useEffect(() => {
 		if (!coId || branchId == null || !entryDate) {
 			setBlocks([]);
@@ -101,6 +102,7 @@ export default function WidthPicksSqcPage() {
 				setBlocksError(error);
 				setBlocks(error ? [] : data?.data?.blocks ?? []);
 				setBlocksDate(entryDate);
+				setBlocksBranch(branchId);
 				setBlocksLoading(false);
 			}
 		);
@@ -117,7 +119,11 @@ export default function WidthPicksSqcPage() {
 	const [pendingEdit, setPendingEdit] = React.useState<{ id: number; date: string } | null>(null);
 	const formTopRef = React.useRef<HTMLDivElement>(null);
 
+	const [autoOpened, setAutoOpened] = React.useState(false);
+	const formDirtyRef = React.useRef(false);
+
 	const startEdit = React.useCallback((block: WidthPicksBlock) => {
+		setAutoOpened(false);
 		setEditing(block);
 		formTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
 	}, []);
@@ -139,6 +145,23 @@ export default function WidthPicksSqcPage() {
 		else setSnack(`Sheet #${pendingEdit.id} is not in the selected branch for that date`);
 		setPendingEdit(null);
 	}, [pendingEdit, blocks, blocksLoading, blocksDate, startEdit]);
+
+	// An open sheet belongs to its branch.
+	React.useEffect(() => {
+		setEditing(null);
+	}, [branchId]);
+
+	// Date (or branch) picked: open its saved sheet once. Runs after the pendingEdit effect.
+	const autoOpenKeyRef = React.useRef<string | null>(null);
+	React.useEffect(() => {
+		if (blocksLoading || blocksError || blocksDate !== entryDate || blocksBranch !== branchId) return;
+		const key = `${coId}|${branchId}|${entryDate}`;
+		if (autoOpenKeyRef.current === key) return;
+		autoOpenKeyRef.current = key;
+		if (pendingEdit || editing || formDirtyRef.current || blocks.length === 0) return;
+		setAutoOpened(true);
+		setEditing(blocks[0]);
+	}, [coId, branchId, entryDate, blocks, blocksLoading, blocksError, blocksDate, blocksBranch, pendingEdit, editing]);
 
 	const handleDelete = React.useCallback(
 		async (id: number) => {
@@ -221,6 +244,9 @@ export default function WidthPicksSqcPage() {
 							size="small"
 							value={entryDate}
 							onChange={(e) => {
+								if (formDirtyRef.current && !confirm("Discard the unsaved loom readings and change the date?"))
+									return;
+								formDirtyRef.current = false;
 								// Changing the date drops an edit in progress (it belongs to the old date).
 								setEditing(null);
 								setEntryDate(e.target.value);
@@ -243,6 +269,8 @@ export default function WidthPicksSqcPage() {
 							onSaved={refresh}
 							editing={editing}
 							onCancelEdit={cancelEdit}
+							autoOpened={autoOpened}
+							dirtyRef={formDirtyRef}
 							existingSheets={blocksDate === entryDate ? blocks : []}
 							onEditExisting={startEdit}
 						/>

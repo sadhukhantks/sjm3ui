@@ -1,5 +1,5 @@
 // Types for the R-08-15A Yarn QR% & CV% Special Purpose SQC page.
-// Mirrors backend /api/juteSQC/qr_cv_15a_* endpoints (qr_cv_15a.py). Flat 12-reading
+// Mirrors backend /api/juteSQC/qr_cv_15a_* endpoints (qr_cv_15a.py). Flat 20-reading
 // b/s set (no spindle structure); observed_count + mr_pct are OPERATOR-ENTERED on the
 // header; stats are computed server-side at read.
 
@@ -35,7 +35,7 @@ export type QrCv15aStats = {
 	n: number;
 };
 
-// One saved test = 3rd-drawing machine + spinning frame + yarn + 12 flat readings.
+// One saved test = 3rd-drawing machine + spinning frame + yarn + 20 flat readings.
 export type QrCv15aGroup = {
 	qr_cv_15a_id: number;
 	co_id: number;
@@ -78,5 +78,5 @@ export type QrCv15aTableRow = {
 	mr_pct?: number | null;
 };
 
-// Backend requires the readings array length to be exactly 12 (cells may be null).
-export const QR_CV_15A_SAMPLE_SIZE = 12;
+// Backend requires the readings array length to be exactly 20 (cells may be null).
+export const QR_CV_15A_SAMPLE_SIZE = 20;

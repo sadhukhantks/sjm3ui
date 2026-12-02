@@ -181,7 +181,7 @@ export default function QrCv15aForm({ coId, branchId, entryDate, setup, onSaved 
 
 			<Divider />
 
-			{/* 12 flat b/s readings — blanks are stored as NULL. */}
+			{/* 20 flat b/s readings — blanks are stored as NULL. */}
 			<Typography variant="subtitle2">B/S Readings ({QR_CV_15A_SAMPLE_SIZE})</Typography>
 			<Box
 				sx={{
@@ -190,7 +190,7 @@ export default function QrCv15aForm({ coId, branchId, entryDate, setup, onSaved 
 					gridTemplateColumns: {
 						xs: "repeat(2, minmax(0, 1fr))",
 						sm: "repeat(4, minmax(0, 1fr))",
-						md: "repeat(6, minmax(0, 1fr))",
+						md: "repeat(5, minmax(0, 1fr))",
 					},
 				}}
 			>
