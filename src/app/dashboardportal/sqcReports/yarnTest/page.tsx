@@ -45,7 +45,7 @@ function BreakingStrength({ g }: { g: QrCv15aGroup }) {
         <ReportTable columns={columns} rows={g.readings} />
         <Box className="flex flex-col gap-1 text-sm">
           <span>Yarn Wt (count) = {fmt(g.observed_count)} lbs</span>
-          <span>MR = {fmt(g.mr_pct, 1)} %</span>
+          <span>MR = {fmt(g.mr_pct)} %</span>
           <span>ATS = {fmt(s.avg_bs)} lbs</span>
           <span>SD = {fmt(s.std_dev, 3)}</span>
           <span>St. CV % = {fmt(s.cv_pct)} %</span>

@@ -5,7 +5,7 @@ import { Alert, Autocomplete, Box, Button, Divider, Snackbar, TextField, Typogra
 import { Save as SaveIcon } from "lucide-react";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
-import { sampleStdDev } from "@/app/dashboardportal/juteProduction/spinning/utils/spinningCalc";
+import { populationStdDev } from "@/app/dashboardportal/juteProduction/spinning/utils/spinningCalc";
 import { QR_CV_15A_SAMPLE_SIZE, type QrCv15aSetup } from "../types";
 
 type Props = {
@@ -55,12 +55,12 @@ export default function QrCv15aForm({ coId, branchId, entryDate, setup, onSaved 
 	const avgBs = n > 0 ? numericReadings.reduce((acc, v) => acc + v, 0) / n : null;
 	const maxVal = n > 0 ? Math.max(...numericReadings) : null;
 	const minVal = n > 0 ? Math.min(...numericReadings) : null;
-	const stdDev = sampleStdDev(numericReadings);
+	const stdDev = populationStdDev(numericReadings);
 	const obsNum = toNum(observedCount);
 	// QR% = (avg b/s / observed_count) × 100; null when observed_count is 0/blank.
 	const qrPct = avgBs != null && obsNum != null && obsNum !== 0 ? (avgBs / obsNum) * 100 : null;
-	// CV% = (std_dev / QR%) × 100; null when QR% is 0/null.
-	const cvPct = stdDev != null && qrPct != null && qrPct !== 0 ? (stdDev / qrPct) * 100 : null;
+	// St. CV% = (std_dev / avg b/s) × 100; null when the average is 0/null.
+	const cvPct = stdDev != null && avgBs != null && avgBs !== 0 ? (stdDev / avgBs) * 100 : null;
 	// QR @ min = (min / observed_count) × 100.
 	const qrAtMin = minVal != null && obsNum != null && obsNum !== 0 ? (minVal / obsNum) * 100 : null;
 
@@ -210,7 +210,7 @@ export default function QrCv15aForm({ coId, branchId, entryDate, setup, onSaved 
 
 			<Divider />
 
-			{/* Live preview — server recomputes all stats at read (R-08-15 formula + QR @ min). */}
+			{/* Live preview — server recomputes all stats at read (same formulas). */}
 			<Box
 				sx={{
 					display: "grid",
@@ -245,11 +245,11 @@ export default function QrCv15aForm({ coId, branchId, entryDate, setup, onSaved 
 				/>
 				<TextField
 					label="Std Dev"
-					value={stdDev != null ? round2(stdDev).toFixed(2) : ""}
+					value={stdDev != null ? stdDev.toFixed(3) : ""}
 					size="small"
 					fullWidth
 					InputProps={{ readOnly: true }}
-					helperText="sample (n-1)"
+					helperText="population (n)"
 				/>
 				<TextField
 					label="QR %"
@@ -260,12 +260,12 @@ export default function QrCv15aForm({ coId, branchId, entryDate, setup, onSaved 
 					helperText="avg B/S ÷ obs × 100"
 				/>
 				<TextField
-					label="CV %"
+					label="St. CV %"
 					value={cvPct != null ? round2(cvPct).toFixed(2) : ""}
 					size="small"
 					fullWidth
 					InputProps={{ readOnly: true }}
-					helperText="std dev ÷ QR% × 100"
+					helperText="std dev ÷ avg B/S × 100"
 				/>
 				<TextField
 					label="QR @ Min"

@@ -186,7 +186,7 @@ export default function QrCv15aGrid({ coId, groups, loading, onDeleted }: Props)
 				width: 100,
 				type: "number",
 				valueGetter: (_value, row) => row.stats?.std_dev ?? null,
-				valueFormatter: (value) => fmt(value as number | null),
+				valueFormatter: (value) => fmt(value as number | null, 3),
 			},
 			{
 				field: "qr_pct",

@@ -23,7 +23,7 @@ export type QrCv15aYarnItem = {
 
 export type QrCv15aReading = { reading_no: number | null; reading_val: number | null };
 
-// Server-computed at read — the R-08-15 formula PLUS qr_at_min.
+// Server-computed at read — std_dev = population SD, cv_pct = std_dev / avg_bs × 100.
 export type QrCv15aStats = {
 	max: number | null;
 	min: number | null;
