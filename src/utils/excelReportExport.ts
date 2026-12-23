@@ -38,6 +38,8 @@ export interface ExcelReportOptions<R> {
 	rows: R[];
 	/** Optional per-row styling resolver; defaults to "normal". */
 	rowKind?: (row: R) => ExcelRowKind;
+	/** Optional per-row number format replacing the column `fmt` (e.g. "0" on a count row). */
+	rowFmt?: (row: R) => string | undefined;
 	/**
 	 * Section key (e.g. shift/spell). When it changes between consecutive rows,
 	 * 3 blank rows are left and the title + header block is repeated.
@@ -55,7 +57,7 @@ const thinBorder = {
 export async function exportReportExcel<R>(
 	opts: ExcelReportOptions<R>,
 ): Promise<void> {
-	const { title, sheetName, fileName, cols, rows, rowKind, groupBy } = opts;
+	const { title, sheetName, fileName, cols, rows, rowKind, rowFmt, groupBy } = opts;
 	if (rows.length === 0) return;
 	const ExcelJSLib = (await import("exceljs")).default;
 	const { saveAs } = await import("file-saver");
@@ -141,7 +143,8 @@ export async function exportReportExcel<R>(
 			const c = cols[colNumber - 1];
 			if (c && !c.text) {
 				cell.alignment = { horizontal: "right" };
-				if (c.fmt) cell.numFmt = c.fmt;
+				const fmt = rowFmt?.(r) ?? c.fmt;
+				if (fmt) cell.numFmt = fmt;
 			}
 			if (kind === "total") {
 				cell.font = { bold: true };

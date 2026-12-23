@@ -9,6 +9,7 @@ import React, {
 } from "react";
 import {
   Box,
+  Switch,
   Tabs,
   Tab,
   Paper,
@@ -19,15 +20,24 @@ import {
   DialogContent,
   DialogActions,
   TextField,
+  FormControlLabel,
   MenuItem,
   Stack,
   Alert,
   CircularProgress,
 } from "@mui/material";
-import { DataGrid, GridColDef } from "@mui/x-data-grid";
+import {
+  DataGrid,
+  GridColDef,
+  GridColumnVisibilityModel,
+  GridPaginationModel,
+  GridSortModel,
+} from "@mui/x-data-grid";
 import { fetchWithCookie } from "@/utils/apiClient2";
 import { apiRoutesPortalMasters } from "@/utils/api";
+import { exportReportExcel, type ExcelReportCol } from "@/utils/excelReportExport";
 import { useSidebarContext } from "@/components/dashboard/sidebarContext";
+import { buildClosingRows, type ReportRow } from "./wagesReportTotals";
 
 type Mode = "daily" | "fnwise" | "monthly";
 
@@ -39,15 +49,6 @@ interface DeptOption {
 interface ReportColumn {
   key: string;
   label: string;
-}
-
-interface ReportRow {
-  emp_code: string;
-  emp_name: string;
-  status?: string;
-  department: string;
-  values: Record<string, number>;
-  total: number;
 }
 
 interface ReportResponse {
@@ -101,6 +102,33 @@ const formatAmount = (v: unknown) => {
   return n === 0 ? "" : n.toFixed(2);
 };
 
+const PERSONS_ROW_ID = "closing-persons";
+const AMOUNT_ROW_ID = "closing-amount";
+
+const toGridRow = (r: ReportRow, id: string) => ({
+  id,
+  emp_code: r.emp_code,
+  emp_name: r.emp_name,
+  status: r.status ?? "",
+  department: r.department,
+  total: r.total,
+  ...r.values,
+});
+
+/** Sorts by one of the sortable columns; amounts sort as numbers. */
+const sortRows = (rows: ReportRow[], sortModel: GridSortModel): ReportRow[] => {
+  const { field, sort } = sortModel[0] ?? {};
+  if (!field || !sort) return rows;
+  const dir = sort === "desc" ? -1 : 1;
+  const text = (r: ReportRow) =>
+    String((r as unknown as Record<string, unknown>)[field] ?? "");
+  return [...rows].sort(
+    (a, b) =>
+      dir *
+      (field === "total" ? a.total - b.total : text(a).localeCompare(text(b))),
+  );
+};
+
 export default function EmpWagesReportPage() {
   const { selectedBranches } = useSidebarContext();
   const branchKey = useMemo(
@@ -120,12 +148,20 @@ export default function EmpWagesReportPage() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<Filters>(filters);
   const [searchText, setSearchText] = useState("");
+  const [workedOnly, setWorkedOnly] = useState(false);
 
   const [departments, setDepartments] = useState<DeptOption[]>([]);
   const [columns, setColumns] = useState<ReportColumn[]>([]);
   const [rows, setRows] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
+    page: 0,
+    pageSize: 20,
+  });
+  const [sortModel, setSortModel] = useState<GridSortModel>([]);
+  const [columnVisibility, setColumnVisibility] =
+    useState<GridColumnVisibilityModel>({});
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -232,52 +268,116 @@ export default function EmpWagesReportPage() {
     const totalCol: GridColDef = {
       field: "total",
       headerName: "Total",
-      width: 110,
+      width: 120,
       type: "number",
       align: "right",
       headerAlign: "center",
-      valueFormatter: (v: unknown) => formatAmount(v),
+      valueFormatter: (v: unknown, row: { id: string }) =>
+        row.id === PERSONS_ROW_ID ? String(v ?? "") : formatAmount(v),
     };
-    const isDateLike = (label: string) =>
-      /^\d{2}\/\d{2}$/.test(label) ||
-      /^[A-Z][a-z]{2}'\d{2}$/.test(label);
     const dynamic: GridColDef[] = columns.map((c) => ({
       field: c.key,
       headerName: c.label,
-      width: isDateLike(c.label) ? 80 : 110,
+      // Wide enough for the Total Amount closing row (e.g. 1547820.00).
+      width: 120,
       type: "number",
       align: "right",
       headerAlign: "center",
       sortable: false,
-      valueFormatter: (v: unknown) => formatAmount(v),
+      valueFormatter: (v: unknown, row: { id: string }) =>
+        row.id === PERSONS_ROW_ID ? String(v ?? "") : formatAmount(v),
     }));
     return [...fixed, totalCol, ...dynamic];
   }, [columns]);
 
-  const gridRows = useMemo(() => {
+  const filteredRows = useMemo(() => {
     const q = searchText.trim().toLowerCase();
-    const filtered = q
-      ? rows.filter(
-          (r) =>
-            (r.emp_code ?? "").toLowerCase().includes(q) ||
-            (r.emp_name ?? "").toLowerCase().includes(q),
-        )
-      : rows;
-    return filtered.map((r, idx) => ({
-      id: `${r.emp_code}-${idx}`,
-      emp_code: r.emp_code,
-      emp_name: r.emp_name,
-      status: r.status ?? "",
-      department: r.department,
-      total: r.total,
-      ...r.values,
-    }));
-  }, [rows, searchText]);
+    return rows.filter(
+      (r) =>
+        (!workedOnly || r.worked.length > 0) &&
+        (!q ||
+          (r.emp_code ?? "").toLowerCase().includes(q) ||
+          (r.emp_name ?? "").toLowerCase().includes(q)),
+    );
+  }, [rows, searchText, workedOnly]);
+
+  // Totals cover every matching employee (all pages), not just the visible page.
+  const closing = useMemo(
+    () => buildClosingRows(filteredRows, columns.map((c) => c.key)),
+    [filteredRows, columns],
+  );
+
+  // Back to the first page whenever the set of employees changes.
+  useEffect(() => {
+    setPaginationModel((p) => ({ ...p, page: 0 }));
+  }, [filteredRows]);
+
+  const sortedRows = useMemo(
+    () => sortRows(filteredRows, sortModel),
+    [filteredRows, sortModel],
+  );
+
+  // Paged and sorted here so that both closing rows end every page.
+  const gridRows = useMemo(() => {
+    if (!sortedRows.length) return [];
+    const start = paginationModel.page * paginationModel.pageSize;
+    return [
+      ...sortedRows
+        .slice(start, start + paginationModel.pageSize)
+        .map((r, idx) => toGridRow(r, `${r.emp_code}-${start + idx}`)),
+      toGridRow(closing.persons, PERSONS_ROW_ID),
+      toGridRow(closing.amount, AMOUNT_ROW_ID),
+    ];
+  }, [sortedRows, closing, paginationModel]);
 
   const periodLabel = useMemo(
     () => `${filters.fromDate} to ${filters.toDate}`,
     [filters],
   );
+
+  // Same rows, order and visible columns as the grid, but for all pages.
+  const handleExportExcel = useCallback(async () => {
+    const { label } = TAB_MODES[activeTab];
+    const deptName = departments.find(
+      (d) => String(d.dept_id) === filters.deptId,
+    )?.dept_name;
+    // Zero amounts are left blank and zero counts shown, as in the grid.
+    const cell = (r: ReportRow, v: number | undefined) =>
+      r === closing.persons ? (v ?? 0) : v || null;
+    const allCols: Array<ExcelReportCol<ReportRow> & { field: string }> = [
+      { field: "emp_code", header: "Emp Code", width: 12, text: true, value: (r) => r.emp_code },
+      { field: "emp_name", header: "Name", width: 26, text: true, value: (r) => r.emp_name },
+      { field: "status", header: "Status", width: 14, text: true, value: (r) => r.status },
+      { field: "department", header: "Department", width: 22, text: true, value: (r) => r.department },
+      { field: "total", header: "Total", width: 14, fmt: "0.00", value: (r) => cell(r, r.total) },
+      ...columns.map((c) => ({
+        field: c.key,
+        header: c.label,
+        width: Math.max(11, c.label.length + 2),
+        fmt: "0.00",
+        value: (r: ReportRow) => cell(r, r.values?.[c.key]),
+      })),
+    ];
+    const cols = allCols.filter((c) => columnVisibility[c.field] !== false);
+    if (!cols.length) return;
+    try {
+      setError(null);
+      await exportReportExcel({
+        title: `${label} Employee Wages Report for the period ${periodLabel}${
+          deptName ? ` | Dept: ${deptName}` : ""
+        }${workedOnly ? " | Worked only" : ""}`,
+        sheetName: label,
+        fileName: `Employee_Wages_${label.replace(/\s+/g, "_")}_${filters.fromDate}_to_${filters.toDate}.xlsx`,
+        cols,
+        rows: [...sortedRows, closing.persons, closing.amount],
+        rowKind: (r) =>
+          r === closing.persons || r === closing.amount ? "total" : "normal",
+        rowFmt: (r) => (r === closing.persons ? "0" : undefined),
+      });
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "Error exporting to Excel");
+    }
+  }, [activeTab, closing, columnVisibility, columns, departments, sortedRows, filters, periodLabel, workedOnly]);
 
   return (
     <Box sx={{ p: 3 }}>
@@ -329,6 +429,16 @@ export default function EmpWagesReportPage() {
               : ""}
           </Typography>
           <Stack direction="row" spacing={1} alignItems="center">
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  checked={workedOnly}
+                  onChange={(e) => setWorkedOnly(e.target.checked)}
+                />
+              }
+              label="Worked only"
+            />
             <TextField
               size="small"
               placeholder="Search emp code / name"
@@ -338,6 +448,13 @@ export default function EmpWagesReportPage() {
             />
             <Button variant="contained" onClick={openFilter}>
               Filter
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={handleExportExcel}
+              disabled={loading || !filteredRows.length}
+            >
+              Excel
             </Button>
           </Stack>
         </Box>
@@ -366,15 +483,27 @@ export default function EmpWagesReportPage() {
           </Box>
         )}
 
-        <Box sx={{ height: 600, width: "100%" }}>
+        <Box sx={{ height: 860, width: "100%" }}>
           {mounted && (
             <DataGrid
               rows={gridRows}
               columns={gridColumns}
               pageSizeOptions={[10, 20, 25, 50, 100]}
-              initialState={{
-                pagination: { paginationModel: { page: 0, pageSize: 20 } },
-              }}
+              paginationMode="server"
+              rowCount={filteredRows.length}
+              paginationModel={paginationModel}
+              onPaginationModelChange={setPaginationModel}
+              sortingMode="server"
+              sortModel={sortModel}
+              onSortModelChange={setSortModel}
+              columnVisibilityModel={columnVisibility}
+              onColumnVisibilityModelChange={setColumnVisibility}
+              disableColumnFilter
+              getRowClassName={({ id }) =>
+                id === PERSONS_ROW_ID || id === AMOUNT_ROW_ID
+                  ? "closing-row"
+                  : ""
+              }
               disableRowSelectionOnClick
               rowHeight={32}
               columnHeaderHeight={36}
@@ -385,6 +514,10 @@ export default function EmpWagesReportPage() {
                   fontWeight: "bold",
                 },
                 "& .MuiDataGrid-columnHeaderTitle": { fontWeight: "bold" },
+                "& .closing-row, & .closing-row:hover": {
+                  bgcolor: "action.selected",
+                  fontWeight: "bold",
+                },
               }}
             />
           )}
